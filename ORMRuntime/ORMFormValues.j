@@ -61,22 +61,24 @@ var ORMFormDatePatterns = [
     /^(\d{1,4})-(\d{1,2})-(\d{1,2})()()()()()$/
 ];
 
-/* What NSDecimalNumber reads of a text: the number it starts with, a sign
-   alone zero ("12abc" is 12, "-" is 0); nil where it starts with none. */
+/* A text's decimal, as ORMKit's ORMFormDecimal reads it: only where the
+   whole of it is one (a sign, digits with at most one point, a complete
+   exponent, spaces around); nil where it is not ("12abc", "-", "1e"). */
 function ORMFormDecimalOf(/* CPString */ text)
 {
-    var parts = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?/.exec(text),
-        whole = parts[2],
-        fraction = parts[3] || "";
+    var parts = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text.trim());
 
-    if (parts[1] === "" && whole === "" && fraction === "")
+    if (parts == nil)
         return nil;
 
-    if (whole === "" && fraction === "" && parts[0].indexOf(".") !== -1)
+    var whole = parts[2],
+        fraction = parts[3] || "";
+
+    if (whole === "" && fraction === "")
         return nil;
 
     return [CPDecimalNumber decimalNumberWithString:(parts[1] === "-" ? "-" : "") + (whole || "0") + (fraction ? "." + fraction : "")
-        + (parts[4] !== undefined && (whole || fraction) ? "e" + parts[4] : "")];
+        + (parts[4] !== undefined ? "e" + parts[4] : "")];
 }
 
 /* A value as the instance holds it: an object by its key's value, a date
@@ -168,10 +170,6 @@ function ORMFormValue(/* CPString */ text, /* CPAttributeDescription */ attribut
             return nil;
 
         case CPDecimalAttributeType:
-            /* ORMKit's reads the number the text starts with: "12abc" is
-               12. */
-            // ORMKIT: ORMFormValue takes "12abc" for 12 (NSDecimalNumber
-            // reads a prefix); matched here until ORMKit refuses it.
             var number = ORMFormDecimalOf(trimmed);
 
             // CAPPUCCINO: not compared with +notANumber: the fork's

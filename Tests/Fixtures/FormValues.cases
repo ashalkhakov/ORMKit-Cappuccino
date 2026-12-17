@@ -723,16 +723,12 @@
 			<string>2026-11-10T08:30:15.250Z</string>
 			<key>type</key>
 			<string>Decimal</string>
-			<key>unsettled</key>
-			<string>ORMKIT: a decimal read from the numeric prefix of a text that is no number; Apple and GNUstep read it differently. Settled once ORMKit refuses it.</string>
 		</dict>
 		<dict>
 			<key>text</key>
 			<string>2026-11-10T08:30:15.25Z</string>
 			<key>type</key>
 			<string>Decimal</string>
-			<key>unsettled</key>
-			<string>ORMKIT: a decimal read from the numeric prefix of a text that is no number; Apple and GNUstep read it differently. Settled once ORMKit refuses it.</string>
 		</dict>
 		<dict>
 			<key>text</key>
@@ -1033,8 +1029,6 @@
 			<string>1.23456789012345678901234567890</string>
 			<key>type</key>
 			<string>Double</string>
-			<key>unsettled</key>
-			<string>GNUSTEP: a double of thirty digits read one digit short (1.234567890123457). Settled once gnustep-patches reads it as Apple does.</string>
 		</dict>
 		<dict>
 			<key>text</key>
@@ -1989,8 +1983,6 @@
 			<string>-</string>
 			<key>type</key>
 			<string>Decimal</string>
-			<key>unsettled</key>
-			<string>ORMKIT: a decimal read from the numeric prefix of a text that is no number; Apple and GNUstep read it differently. Settled once ORMKit refuses it.</string>
 		</dict>
 		<dict>
 			<key>text</key>

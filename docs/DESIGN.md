@@ -49,8 +49,8 @@ object is for, and what is not here yet.
 - **Resources are read synchronously**, as FreeCoreData reads a `.momd`:
   `+tablesNamed:`, `+formNamed:`, `+flowNamed:` read once and keep what
   they read; registering one under the name comes first.
-- **Values matched to ORMKit's quirks.** Decimals are read from the text's
-  numeric prefix; dates leniently (one-digit fields, a zone in any of
+- **Values matched to ORMKit's quirks.** A decimal is read only where
+  the whole text is one; dates leniently (one-digit fields, a zone in any of
   ISO 8601's forms), the Julian calendar before 1582-10-15; integers clamp
   at 64 bits; doubles are written `%0.16g`. These are what ORMKit's
   Foundation does, and the oracle pins them.
@@ -210,28 +210,12 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 
 ## Bugs matched or worked around
 
-- `ORMKIT:` ORMKit's `ORMFormValue` takes a decimal from the text's
-  numeric prefix ("12abc" is 12, "-" is 0). Matched in
-  `ORMFormValues.j` until ORMKit refuses such text.
-- `unsettled` in `FormValues.cases`: four cases ORMKit answers differently
-  on Apple and GNUstep. Three are the decimal-prefix bug above
-  (`"2026-11-10T08:30:15.25Z"` is 2026 on Apple, 2026.25 on GNUstep; `"-"`
-  0 and NaN); one is GNUstep writing a real in a property list with
-  sixteen digits, so a double of seventeen comes back another
-  (gnustep-patches' `plist-real-precision`). Not compared until they are
-  fixed.
-- `unsettled` in `Computing.cases`: three cases. In two, GNUstep makes a
-  decimal of a double with six digits (`round(123456.789, 2)` is 123457;
-  gnustep-patches' `decimal-from-double`). In one, GNUstep's decimal
-  quotient keeps 35 digits where Apple's and Cappuccino's keep 38
-  (`divide(1, 3)`); not yet patched.
+- `unsettled` in `Computing.cases`: one case, where GNUstep's decimal
+  quotient keeps 35 digits and Apple's and Cappuccino's 38
+  (`divide(1, 3)`). Not compared until GNUstep's is fixed.
 - `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
   NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
   `ORMForm.j`).
-- `CAPPUCCINO:` the fork's `CPDecimalSubtract()` makes 0 - 0 a negative
-  zero, ordered below 0: a window's sum of nothing, a negated decimal 0.
-  Fixed in the fork (`fix/decimal-subtract-zero`); until FreeCoreData for
-  Cappuccino's pin has it, `ORMPlanDecimalDifference` answers x - 0 with x.
 - `CAPPUCCINO:` the Objective-J compiler compiles `(a ? b : c) ? d : e`
   as `a ? b : (c ? d : e)`: such a condition gets a variable
   (`ORMWindow.j`).

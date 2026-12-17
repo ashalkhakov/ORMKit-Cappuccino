@@ -1898,15 +1898,6 @@ function ORMPlanDecimalOf(/* id */ number)
     return [CPDecimalNumber decimalNumberWithString:ORMPlanNumberText(Number(number))];
 }
 
-/* One decimal less another.
-   CAPPUCCINO: Cappuccino's CPDecimalSubtract() makes 0 - 0 a negative
-   zero, ordered below 0 (the fork's fix/decimal-subtract-zero); until
-   the fork's pin has it, x - 0 is x here. */
-function ORMPlanDecimalDifference(/* CPDecimalNumber */ left, /* CPDecimalNumber */ right)
-{
-    return CPDecimalIsZero([right decimalValue]) ? left : [left decimalNumberBySubtracting:right];
-}
-
 /* A value's kind, for comparing: 0 a number, 1 a string, 2 a date, 3
    another. */
 function ORMPlanCompareRank(/* id */ value)
@@ -1964,7 +1955,7 @@ var ORMArithmetic = function(aFunction, a, b)
                 return [left decimalNumberByAdding:right];
 
             if (aFunction === @"subtract")
-                return ORMPlanDecimalDifference(left, right);
+                return [left decimalNumberBySubtracting:right];
 
             if (aFunction === @"multiply")
                 return [left decimalNumberByMultiplyingBy:right];

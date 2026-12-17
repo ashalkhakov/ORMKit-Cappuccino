@@ -168,7 +168,7 @@ function ORMWindowCompare(/* id */ left, /* id */ right)
     if (_function === @"count")
         return count;
 
-    var sum = ORMPlanDecimalDifference(_sums[high], _sums[low]);
+    var sum = [_sums[high] decimalNumberBySubtracting:_sums[low]];
 
     if (_function === @"sum")
         return sum;

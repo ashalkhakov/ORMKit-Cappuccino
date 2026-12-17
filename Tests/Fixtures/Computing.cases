@@ -258,8 +258,6 @@
 	<dict>
 		<key>function</key>
 		<string>multiply</string>
-		<key>unsettled</key>
-		<string>GNUstep: a decimal made of a double keeps six digits (gnustep-patches decimal-from-double)</string>
 		<key>values</key>
 		<array>
 			<dict>
@@ -575,8 +573,6 @@
 	<dict>
 		<key>function</key>
 		<string>round</string>
-		<key>unsettled</key>
-		<string>GNUstep: a decimal made of a double keeps six digits (gnustep-patches decimal-from-double)</string>
 		<key>values</key>
 		<array>
 			<dict>
