@@ -29,7 +29,11 @@ it current.
   nil (write `!([x count] > 0)`); nil `===` nil is true, where
   `-isEqualToString:` to nil is NO; `||` skips `""`, where `?:` keeps it;
   `function` is no name for a parameter; a file's top-level `var` is its
-  own, a `function` declaration everyone's.
+  own, a `function` declaration everyone's, and none may take a name
+  another file's global has (the compiler's "Internal inconsistency, var
+  or scope is not the same"); a conditional that is another's condition,
+  `(a ? b : c) ? d : e`, compiles as `a ? b : (c ? d : e)`: give it a
+  variable.
 - An error comes back through `@ref`: `- (id)thing:(@ref)error`, set with
   `@deref(error) = …` after `if (error)`.
 - No blocks but where an API needs one: the session's completions are

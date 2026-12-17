@@ -1840,6 +1840,507 @@ var ORMCompareTrails = function(a, b, context)
 
 @end
 
+#pragma mark Computing
+
+/* A number as Objective-C's NSNumber says a double: C's %0.16g, sixteen
+   digits at most, trailing zeros dropped, an exponent (of two digits at
+   least) below 1e-4 and from 1e16 up. A whole number JavaScript holds
+   exactly, as its digits (an integer's %lld). */
+function ORMPlanNumberText(/* number */ number)
+{
+    if (!isFinite(number))
+        return number !== number ? @"nan" : number > 0 ? @"inf" : @"-inf";
+
+    if (Number.isSafeInteger(number))
+        return String(number);
+
+    var exponential = number.toExponential(15),
+        exponent = Number(exponential.substring(exponential.indexOf("e") + 1));
+
+    if (exponent < -4 || exponent >= 16)
+    {
+        var mantissa = exponential.substring(0, exponential.indexOf("e")).replace(/\.?0+$/, ""),
+            magnitude = String(Math.abs(exponent));
+
+        return mantissa + "e" + (exponent < 0 ? "-" : "+") + (magnitude.length < 2 ? "0" + magnitude : magnitude);
+    }
+
+    return number.toFixed(15 - exponent).replace(/\.?0+$/, "");
+}
+
+/* Whether a value is a number: an NSNumber, a decimal or a flag included. */
+function ORMPlanIsNumeric(/* id */ value)
+{
+    return ORMPlanIsNumber(value) || (value != nil && value.isa != nil && [value isKindOfClass:[CPDecimalNumber class]]);
+}
+
+/* Whether a number is held whole: not a decimal, not a float or double.
+   CAPPUCCINO: JavaScript has one kind of number; one with no fraction is
+   whole, as the same value is in Objective-C but for one written 2.0. */
+var ORMPlanIsWhole = function(number)
+{
+    return typeof number === "boolean" || (typeof number === "number" && Number.isInteger(number));
+};
+
+/* A number's double. */
+var ORMPlanDoubleOf = function(number)
+{
+    return typeof number === "object" ? [number doubleValue] : Number(number);
+};
+
+/* A number as a decimal: as -[NSNumber decimalValue] makes one of a
+   double, of its sixteen significant digits. */
+function ORMPlanDecimalOf(/* id */ number)
+{
+    if (typeof number === "object")
+        return number;
+
+    return [CPDecimalNumber decimalNumberWithString:ORMPlanNumberText(Number(number))];
+}
+
+/* One decimal less another.
+   CAPPUCCINO: Cappuccino's CPDecimalSubtract() makes 0 - 0 a negative
+   zero, ordered below 0 (the fork's fix/decimal-subtract-zero); until
+   the fork's pin has it, x - 0 is x here. */
+function ORMPlanDecimalDifference(/* CPDecimalNumber */ left, /* CPDecimalNumber */ right)
+{
+    return CPDecimalIsZero([right decimalValue]) ? left : [left decimalNumberBySubtracting:right];
+}
+
+/* A value's kind, for comparing: a number, a string, a date or other. */
+var ORMPlanCompareRank = function(value)
+{
+    if (ORMPlanIsNumeric(value))
+        return 0;
+
+    if (ORMPlanIsString(value))
+        return 1;
+
+    return value instanceof Date ? 2 : 3;
+};
+
+/* The order of two values of a kind: numbers (a decimal with either),
+   strings, dates; -compare:'s answer.
+   CAPPUCCINO: values of different kinds, which Objective-C's -compare:
+   does not take, are in the order numbers, strings, dates, others. */
+function ORMPlanOrder(/* id */ left, /* id */ right)
+{
+    var leftRank = ORMPlanCompareRank(left),
+        rightRank = ORMPlanCompareRank(right);
+
+    if (leftRank !== rightRank)
+        return leftRank < rightRank ? CPOrderedAscending : CPOrderedDescending;
+
+    if (leftRank === 0 && (typeof left === "object" || typeof right === "object"))
+        return CPDecimalCompare([ORMPlanDecimalOf(left) decimalValue], [ORMPlanDecimalOf(right) decimalValue]);
+
+    if (leftRank === 3)
+        return [left compare:right];
+
+    var a = leftRank === 0 ? Number(left) : leftRank === 2 ? left.getTime() : left,
+        b = rightRank === 0 ? Number(right) : rightRank === 2 ? right.getTime() : right;
+
+    return a < b ? CPOrderedAscending : a > b ? CPOrderedDescending : CPOrderedSame;
+}
+
+/* Two numbers' sum, difference, product or quotient (the function's), in
+   the kind both are: nil for a division by zero. */
+var ORMArithmetic = function(aFunction, a, b)
+{
+    var divide = aFunction === @"divide";
+
+    if (divide && ORMPlanDoubleOf(b) === 0)
+        return nil;
+
+    if (typeof a === "object" || typeof b === "object")
+    {
+        var left = ORMPlanDecimalOf(a),
+            right = ORMPlanDecimalOf(b);
+
+        try
+        {
+            if (aFunction === @"add")
+                return [left decimalNumberByAdding:right];
+
+            if (aFunction === @"subtract")
+                return ORMPlanDecimalDifference(left, right);
+
+            if (aFunction === @"multiply")
+                return [left decimalNumberByMultiplyingBy:right];
+
+            return [left decimalNumberByDividingBy:right];
+        }
+        catch (exception)
+        {
+            return nil;
+        }
+    }
+
+    var x = Number(a),
+        y = Number(b);
+
+    return aFunction === @"add" ? x + y : aFunction === @"subtract" ? x - y : aFunction === @"multiply" ? x * y : x / y;
+};
+
+/* The number rounded to the places, by the mode (CPRoundPlain: half away
+   from zero). */
+var ORMRounded = function(number, places, mode)
+{
+    if (ORMPlanIsWhole(number) && places >= 0)
+        return number;
+
+    var handler = [CPDecimalNumberHandler decimalNumberHandlerWithRoundingMode:mode scale:places raiseOnExactness:NO
+                                                              raiseOnOverflow:NO raiseOnUnderflow:NO raiseOnDivideByZero:NO],
+        rounded = [ORMPlanDecimalOf(number) decimalNumberByRoundingAccordingToBehavior:handler];
+
+    return typeof number === "object" ? rounded : [rounded doubleValue];
+};
+
+/* Dates are computed in Foundation's (ICU's) Gregorian calendar in UTC,
+   as the sample populations' moments are: Julian before its first day,
+   15 October 1582 (this moment). */
+var ORMPlanCutover = -12219292800000;
+
+/* The days from 1970-01-01 to a day of the Julian calendar; nil for no
+   such day (the 29th of February of a year not divisible by four). ICU
+   reads the days 5 to 14 October 1582, which no one lived, as Julian too. */
+function ORMPlanJulianDays(/* int */ year, /* int */ month, /* int */ day)
+{
+    var lengths = [31, year % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+    if (month < 1 || month > 12 || day < 1 || day > lengths[month - 1])
+        return nil;
+
+    var a = Math.floor((14 - month) / 12),
+        y = year + 4800 - a,
+        m = month + 12 * a - 3;
+
+    return day + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - 32083 - 2440588;
+}
+
+/* Whether a day is before the calendar's first Gregorian one. */
+var ORMPlanIsJulian = function(year, month, day)
+{
+    return year < 1582 || (year === 1582 && (month < 10 || (month === 10 && day < 15)));
+};
+
+/* The milliseconds from 1970 to the start of a day; nil for a day the
+   calendar has not (the 30th of February). */
+var ORMPlanStartOf = function(year, month, day)
+{
+    if (ORMPlanIsJulian(year, month, day))
+    {
+        var days = ORMPlanJulianDays(year, month, day);
+
+        return days == nil ? nil : days * 86400000;
+    }
+
+    var moment = new Date(0);
+
+    moment.setUTCFullYear(year, month - 1, day);
+
+    if (moment.getUTCFullYear() !== year || moment.getUTCMonth() !== month - 1 || moment.getUTCDate() !== day)
+        return nil;
+
+    return moment.getTime();
+};
+
+/* The day a moment (in milliseconds) is on: [year, month, day, the
+   milliseconds since it started]. */
+var ORMPlanDayOf = function(time)
+{
+    var days = Math.floor(time / 86400000),
+        since = time - days * 86400000;
+
+    if (time >= ORMPlanCutover)
+    {
+        var date = new Date(days * 86400000);
+
+        return [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), since];
+    }
+
+    var c = days + 2440588 + 32082,
+        d = Math.floor((4 * c + 3) / 1461),
+        e = c - Math.floor(1461 * d / 4),
+        m = Math.floor((5 * e + 2) / 153);
+
+    return [d - 4800 + Math.floor(m / 10), m + 3 - 12 * Math.floor(m / 10), e - Math.floor((153 * m + 2) / 5) + 1, since];
+};
+
+/* How many days a month has. */
+var ORMPlanMonthLength = function(year, month)
+{
+    var leap = ORMPlanIsJulian(year, month, 1) ? year % 4 === 0 : (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+    return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+};
+
+/* A moment so many months on (or back), on the same day or the month's
+   last, at the same time: NSCalendar's adding of months. */
+var ORMPlanAddMonths = function(time, months)
+{
+    var day = ORMPlanDayOf(time),
+        index = day[0] * 12 + (day[1] - 1) + months,
+        year = Math.floor(index / 12),
+        month = index - year * 12 + 1;
+
+    return ORMPlanStartOf(year, month, MIN(day[2], ORMPlanMonthLength(year, month))) + day[3];
+};
+
+/* The whole months from one moment to another: NSCalendar's difference
+   in months, how many can be added to the first not to pass the second. */
+var ORMPlanMonthsBetween = function(first, last)
+{
+    var from = ORMPlanDayOf(first),
+        to = ORMPlanDayOf(last),
+        months = (to[0] - from[0]) * 12 + (to[1] - from[1]);
+
+    if (last >= first)
+    {
+        while (months > 0 && ORMPlanAddMonths(first, months) > last)
+            months--;
+    }
+    else
+    {
+        while (months < 0 && ORMPlanAddMonths(first, months) < last)
+            months++;
+    }
+
+    return months;
+};
+
+/* The forms ISO 8601 text of a moment is read in, as ORMKit's formatters
+   read them: yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX, yyyy-MM-dd'T'HH:mm:ssXXXXX,
+   yyyy-MM-dd'T'HH:mm:ss.SSS, yyyy-MM-dd'T'HH:mm:ss, yyyy-MM-dd HH:mm:ss
+   and yyyy-MM-dd. The groups: year, month, day, hours, minutes, seconds,
+   fraction, zone. */
+var ORMPlanMomentPatterns = [
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d+)(Z|[+-]\d{2}(?::?\d{2})?)$/,
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})()(Z|[+-]\d{2}(?::?\d{2})?)$/,
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d+)()$/,
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})()()$/,
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2}):(\d{1,2})()()$/,
+    /^(\d{1,4})-(\d{1,2})-(\d{1,2})()()()()()$/
+];
+
+/* The date a text says in one of the patterns (each of the groups above),
+   in UTC where it says no zone. As ICU reads them, a field may have fewer
+   digits ("2026-1-5", "8:5:3", a year "26"), a fraction any number, and a
+   zone is "Z", "+02", "+0200" or "+02:00". Nil where the text says none,
+   or a day or time no calendar has (the 30th of February, hour 24). */
+function ORMPlanDateOf(/* CPString */ text, /* CPArray */ patterns)
+{
+    for (var i = 0; i < patterns.length; i++)
+    {
+        var parts = patterns[i].exec(text);
+
+        if (parts == nil)
+            continue;
+
+        var hours = Number(parts[4] || 0),
+            minutes = Number(parts[5] || 0),
+            seconds = Number(parts[6] || 0),
+            milliseconds = parts[7] ? Math.round(Number("0." + parts[7]) * 1000) : 0,
+            start = ORMPlanStartOf(Number(parts[1]), Number(parts[2]), Number(parts[3]));
+
+        if (start == nil || hours > 23 || minutes > 59 || seconds > 59)
+            return nil;
+
+        var time = start + ((hours * 60 + minutes) * 60 + seconds) * 1000 + milliseconds,
+            zone = parts[8];
+
+        if (zone && zone !== "Z")
+        {
+            var digits = zone.substring(1).replace(":", ""),
+                offset = (Number(digits.substring(0, 2)) * 60 + Number(digits.substring(2, 4) || 0)) * (zone.charAt(0) === "-" ? -1 : 1);
+
+            time -= offset * 60000;
+        }
+
+        return new Date(time);
+    }
+
+    return nil;
+}
+
+/* A moment: a date, or ISO 8601 text as a service answers with one; nil
+   for anything else. */
+var ORMPlanMomentOf = function(value)
+{
+    if (value instanceof Date)
+        return value;
+
+    return ORMPlanIsString(value) ? ORMPlanDateOf(value, ORMPlanMomentPatterns) : nil;
+};
+
+/* The formatters of the zones asked for, by name; false for a name no
+   zone has. */
+var ORMPlanZones = {};
+
+/* How far ahead of UTC (in milliseconds) the zone named is at a moment; 0
+   for a zone of no name, or of a name no zone has, which is UTC. */
+var ORMPlanZoneOffset = function(time, zone)
+{
+    if (!ORMPlanIsString(zone) || !/^[A-Za-z][A-Za-z0-9_+\-\/]*$/.test(zone))
+        return 0;
+
+    if (!ORMPlanZones.hasOwnProperty(zone))
+    {
+        try
+        {
+            ORMPlanZones[zone] = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", era: "short", year: "numeric",
+                month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+        }
+        catch (exception)
+        {
+            ORMPlanZones[zone] = false;
+        }
+    }
+
+    var formatter = ORMPlanZones[zone];
+
+    if (!formatter)
+        return 0;
+
+    var parts = formatter.formatToParts(new Date(time)),
+        fields = {};
+
+    for (var i = 0; i < parts.length; i++)
+        fields[parts[i].type] = parts[i].value;
+
+    var year = Number(fields.year),
+        there = new Date(0),
+        whole = Math.floor(time / 1000) * 1000;
+
+    /* Intl's calendar is proleptic Gregorian, as Date's is. */
+    there.setUTCFullYear(fields.era === "BC" ? 1 - year : year, Number(fields.month) - 1, Number(fields.day));
+    there.setUTCHours(Number(fields.hour), Number(fields.minute), Number(fields.second), 0);
+
+    return there.getTime() - whole;
+};
+
+/* The day (or the month's first day) a moment is on in the zone named, as
+   a date: midnight UTC of that day, as every date is. */
+var ORMPlanDayIn = function(moment, zone, wholeMonth)
+{
+    var time = moment.getTime(),
+        day = ORMPlanDayOf(time + ORMPlanZoneOffset(time, zone));
+
+    return new Date(ORMPlanStartOf(day[0], day[1], wholeMonth ? 1 : day[2]));
+};
+
+/* The functions of dates. */
+var ORMPlanDateFunctions = [@"date", @"days", @"months", @"minutes", @"addDays", @"addMonths", @"month", @"today", @"dateIn", @"monthIn",
+    @"todayIn"];
+
+/* A date function's value (ORMKit's docs/EXPRESSIONS.md), in UTC or in the
+   zone given; nil where an argument is not of its kind. */
+var ORMDateFunction = function(aFunction, given)
+{
+    if (aFunction === @"today")
+        return ORMPlanDayIn(new Date(), nil, NO);
+
+    if (aFunction === @"todayIn")
+        return ORMPlanDayIn(new Date(), given[0], NO);
+
+    var first = ORMPlanMomentOf(given[0]);
+
+    if (first == nil)
+        return nil;
+
+    if (aFunction === @"date" || aFunction === @"month")
+        return ORMPlanDayIn(first, nil, aFunction === @"month");
+
+    if (aFunction === @"dateIn" || aFunction === @"monthIn")
+        return ORMPlanDayIn(first, given.length > 1 ? given[1] : nil, aFunction === @"monthIn");
+
+    var second = given.length > 1 ? given[1] : nil;
+
+    if (aFunction === @"addDays" || aFunction === @"addMonths")
+    {
+        if (!ORMPlanIsNumeric(second))
+            return nil;
+
+        var by = Math.trunc(ORMPlanDoubleOf(second));
+
+        return new Date(aFunction === @"addDays" ? first.getTime() + by * 86400000 : ORMPlanAddMonths(first.getTime(), by));
+    }
+
+    var last = ORMPlanMomentOf(second);
+
+    if (last == nil)
+        return nil;
+
+    if (aFunction === @"minutes")
+        return Math.trunc((last.getTime() - first.getTime()) / 60000);
+
+    if (aFunction === @"days")
+        return Math.round((ORMPlanDayIn(last, nil, NO).getTime() - ORMPlanDayIn(first, nil, NO).getTime()) / 86400000);
+
+    return ORMPlanMonthsBetween(first.getTime(), last.getTime());
+};
+
+/* The value of a function (a value's "function") of the values; nil where
+   one is not of the kind it takes. */
+function ORMPlanApply(/* CPString */ aFunction, /* CPArray */ values)
+{
+    var given = [];
+
+    for (var i = 0; i < [values count]; i++)
+        given.push(values[i] != nil ? values[i] : [CPNull null]);
+
+    var first = given.length > 0 ? given[0] : [CPNull null],
+        second = given.length > 1 ? given[1] : [CPNull null];
+
+    if (aFunction === @"coalesce")
+    {
+        var chosen = first !== [CPNull null] ? first : second;
+
+        return chosen !== [CPNull null] ? chosen : nil;
+    }
+
+    if (aFunction === @"min" || aFunction === @"max")
+    {
+        var kind = ORMPlanCompareRank(first);
+
+        if (kind === 3 || kind !== ORMPlanCompareRank(second))
+            return nil;
+
+        var order = ORMPlanOrder(first, second);
+
+        return (order === CPOrderedDescending) === (aFunction === @"min") ? second : first;
+    }
+
+    if (ORMPlanDateFunctions.indexOf(aFunction) !== -1)
+        return ORMDateFunction(aFunction, given);
+
+    for (var i = 0; i < given.length; i++)
+        if (!ORMPlanIsNumeric(given[i]))
+            return nil;
+
+    if (aFunction === @"negate" && given.length === 1)
+        return ORMArithmetic(@"subtract", 0, first);
+
+    if (aFunction === @"abs" && given.length === 1)
+        return ORMPlanDoubleOf(first) < 0 ? ORMArithmetic(@"subtract", 0, first) : first;
+
+    if (aFunction === @"round" && given.length === 2)
+        return ORMRounded(first, Math.trunc(ORMPlanDoubleOf(second)), CPRoundPlain);
+
+    /* Whole: down (how many batches some stock makes), or up (how many
+       batches make so many). */
+    if (aFunction === @"floor" && given.length === 1)
+        return ORMRounded(first, 0, CPRoundDown);
+
+    if (aFunction === @"ceil" && given.length === 1)
+        return ORMRounded(first, 0, CPRoundUp);
+
+    if (given.length === 2 && [@"add", @"subtract", @"multiply", @"divide"].indexOf(aFunction) !== -1)
+        return ORMArithmetic(aFunction, first, second);
+
+    return nil;
+}
+
 #pragma mark Reading back
 
 /* Reading back: each part checked, the first wrong one the error. A

@@ -61,108 +61,6 @@ var ORMFormDatePatterns = [
     /^(\d{1,4})-(\d{1,2})-(\d{1,2})()()()()()$/
 ];
 
-/* The days from 1970-01-01 to a day of the Julian calendar, which the
-   Gregorian calendar of Foundation's (ICU's) is before 15 October 1582;
-   nil for no such day (the 29th of February of a year not divisible by
-   four). ICU reads the days 5 to 14 October 1582, which no one lived, as
-   Julian too. */
-var ORMFormJulianDays = function(year, month, day)
-{
-    var lengths = [31, year % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-    if (month < 1 || month > 12 || day < 1 || day > lengths[month - 1])
-        return nil;
-
-    var a = Math.floor((14 - month) / 12),
-        y = year + 4800 - a,
-        m = month + 12 * a - 3;
-
-    return day + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - 32083 - 2440588;
-};
-
-/* The date the text says in one of those forms; nil where it says none,
-   or a day or time no calendar has (the 30th of February, hour 24). */
-var ORMFormDateOf = function(text)
-{
-    for (var i = 0; i < ORMFormDatePatterns.length; i++)
-    {
-        var parts = ORMFormDatePatterns[i].exec(text);
-
-        if (parts == nil)
-            continue;
-
-        var year = Number(parts[1]),
-            month = Number(parts[2]),
-            day = Number(parts[3]),
-            hours = Number(parts[4] || 0),
-            minutes = Number(parts[5] || 0),
-            seconds = Number(parts[6] || 0),
-            milliseconds = parts[7] ? Math.round(Number("0." + parts[7]) * 1000) : 0,
-            moment = new Date(0);
-
-        if (hours > 23 || minutes > 59 || seconds > 59)
-            return nil;
-
-        if (year < 1582 || (year === 1582 && (month < 10 || (month === 10 && day < 15))))
-        {
-            var days = ORMFormJulianDays(year, month, day);
-
-            if (days == nil)
-                return nil;
-
-            moment = new Date(days * 86400000 + ((hours * 60 + minutes) * 60 + seconds) * 1000 + milliseconds);
-        }
-        else
-        {
-            moment.setUTCFullYear(year, month - 1, day);
-            moment.setUTCHours(hours, minutes, seconds, milliseconds);
-
-            if (moment.getUTCFullYear() !== year || moment.getUTCMonth() !== month - 1 || moment.getUTCDate() !== day)
-                return nil;
-        }
-
-        var zone = parts[8];
-
-        if (zone && zone !== "Z")
-        {
-            var digits = zone.substring(1).replace(":", ""),
-                offset = (Number(digits.substring(0, 2)) * 60 + Number(digits.substring(2, 4) || 0)) * (zone.charAt(0) === "-" ? -1 : 1);
-
-            moment = new Date(moment.getTime() - offset * 60000);
-        }
-
-        return moment;
-    }
-
-    return nil;
-};
-
-/* A double as an NSNumber says it: C's %0.16g, sixteen digits at most,
-   trailing zeros dropped, an exponent (of two digits at least) below 1e-4
-   and from 1e16 up. A whole number JavaScript holds exactly, as its digits
-   (an integer's %lld). */
-var ORMFormNumberText = function(number)
-{
-    if (!isFinite(number))
-        return number !== number ? @"nan" : number > 0 ? @"inf" : @"-inf";
-
-    if (Number.isSafeInteger(number))
-        return String(number);
-
-    var exponential = number.toExponential(15),
-        exponent = Number(exponential.substring(exponential.indexOf("e") + 1));
-
-    if (exponent < -4 || exponent >= 16)
-    {
-        var mantissa = exponential.substring(0, exponential.indexOf("e")).replace(/\.?0+$/, ""),
-            magnitude = String(Math.abs(exponent));
-
-        return mantissa + "e" + (exponent < 0 ? "-" : "+") + (magnitude.length < 2 ? "0" + magnitude : magnitude);
-    }
-
-    return number.toFixed(15 - exponent).replace(/\.?0+$/, "");
-};
-
 /* What NSDecimalNumber reads of a text: the number it starts with, a sign
    alone zero ("12abc" is 12, "-" is 0); nil where it starts with none. */
 function ORMFormDecimalOf(/* CPString */ text)
@@ -203,7 +101,7 @@ function ORMFormText(/* id */ value, /* CPString */ schemaType, /* CPString */ k
         if (schemaType === @"xsd:boolean")
             return value !== 0 ? @"true" : @"false";
 
-        return ORMFormNumberText(value);
+        return ORMPlanNumberText(value);
     }
 
     if (typeof value === "string")
@@ -313,7 +211,7 @@ function ORMFormValue(/* CPString */ text, /* CPAttributeDescription */ attribut
             return uuid;
 
         case CPDateAttributeType:
-            var date = ORMFormDateOf(trimmed);
+            var date = ORMPlanDateOf(trimmed, ORMFormDatePatterns);
 
             if (date == nil)
                 @deref(problem) = @"Not a date.";

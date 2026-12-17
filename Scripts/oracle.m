@@ -33,6 +33,10 @@
  * neither for none), and what ORMFormText writes of a value. Both are
  * ORMRuntime's own (ORMFormPrivate.h), not installed: declared here.
  *
+ * Tests/Fixtures/Computing.expected: for each case of
+ * Tests/Fixtures/Computing.cases, what ORMPlanApply answers
+ * (ORMComputingOracle).
+ *
  * Tests/Fixtures/Forms.expected: for every form (.ormform), what its
  * contract answers (ORMFormOracle: its elements, inputs, choices and their
  * plans for given values, references found by values, repeats, parts,
@@ -51,6 +55,7 @@ id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **pr
 /* What the form's values are, both ways. */
 @interface ORMFormValuesOracle : NSObject
 - (NSDictionary *)answersOf:(NSDictionary *)cases;
+- (id)valueOf:(NSDictionary *)given;
 @end
 
 @implementation ORMFormValuesOracle
@@ -128,6 +133,50 @@ id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **pr
 		[texts addObject:ORMFormText([self valueOf:each], [each objectForKey:@"type"], nil)];
 	}
 	return @{ @"values": values, @"texts": texts };
+}
+
+@end
+
+/* Tests/Fixtures/Computing.expected: for each case of
+ * Tests/Fixtures/Computing.cases (a function and its values, each of a
+ * kind), what ORMPlanApply answers: its kind and its value as text, a
+ * number's and a date's (its seconds since 1970) as %.17g, which brings
+ * it back exactly whatever a property list writer does with reals. */
+@interface ORMComputingOracle : NSObject
+- (NSArray *)answersOf:(NSArray *)cases;
+@end
+
+@implementation ORMComputingOracle
+
+- (NSDictionary *)answerOf:(id)value
+{
+	if (value == nil) {
+		return @{ @"kind": @"nil" };
+	}
+	if ([value isKindOfClass:[NSDecimalNumber class]]) {
+		return @{ @"kind": @"decimal", @"value": [value stringValue] };
+	}
+	if ([value isKindOfClass:[NSNumber class]]) {
+		return @{ @"kind": @"number", @"value": [NSString stringWithFormat:@"%.17g", [value doubleValue]] };
+	}
+	if ([value isKindOfClass:[NSDate class]]) {
+		return @{ @"kind": @"date", @"value": [NSString stringWithFormat:@"%.17g", [value timeIntervalSince1970]] };
+	}
+	return @{ @"kind": @"string", @"value": [value description] };
+}
+
+- (NSArray *)answersOf:(NSArray *)cases
+{
+	ORMFormValuesOracle *values = [[ORMFormValuesOracle alloc] init];
+	NSMutableArray *answers = [NSMutableArray array];
+	for (NSDictionary *each in cases) {
+		NSMutableArray *given = [NSMutableArray array];
+		for (NSDictionary *value in [each objectForKey:@"values"]) {
+			[given addObject:[values valueOf:value]];
+		}
+		[answers addObject:[self answerOf:ORMPlanApply([each objectForKey:@"function"], given)]];
+	}
+	return answers;
 }
 
 @end
@@ -856,7 +905,11 @@ main(int argc, const char *argv[])
 		if (![valuesWritten writeToFile:[fixtures stringByAppendingPathComponent:@"FormValues.expected"] atomically:YES]) {
 			return 1;
 		}
+		NSData *computingCases = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"Computing.cases"]];
+		NSArray *computed = [[[ORMComputingOracle alloc] init]
+			answersOf:[NSPropertyListSerialization propertyListWithData:computingCases options:0 format:NULL error:NULL]];
 		if (!ORMWriteExpected(oracle.entries, fixtures, @"Plans.expected")
+		    || !ORMWriteExpected(computed, fixtures, @"Computing.expected")
 		    || !ORMWriteExpected(validation.entries, fixtures, @"Validation.expected")
 		    || !ORMWriteExpected(tables.entries, fixtures, @"Tables.expected")
 		    || !ORMWriteExpected(forms, fixtures, @"Forms.expected")

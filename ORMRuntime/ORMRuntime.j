@@ -11,6 +11,8 @@
 // the model.
 
 @import "ORMQueryPlan.j"
+@import "ORMTuple.j"
+@import "ORMWindow.j"
 @import "ORMTables.j"
 @import "ORMValidator.j"
 @import "ORMFormValues.j"

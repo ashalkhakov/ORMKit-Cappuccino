@@ -82,28 +82,46 @@ and what it gives (a row, a result, an earlier screen's value). Does:
 begins at an entry, takes ways. Collaborates with: ORMFlowStep,
 ORMFlowWay (information holders).
 
+**ORMTuple** (information holder). Knows a row's values and a key of
+them, a text in which equal values (a number and a decimal of one value,
+nil and CPNull) are the same. Does: is equal to a tuple of the same key.
+Collaborates with: dictionaries, which key rows by it.
+
+**ORMWindow** (structurer). Knows one group's tuples for an aggregate over
+a window: sorted by the key column once, with running counts and sums and
+a table of the best value of every run, for max and min. Does: the
+aggregate of the tuples whose key compares with a bound, or two (a binary
+search, not a pass over the group). Collaborates with: the order it is
+given, `ORMWindowsOf` (a window for each part's tuples).
+
 Free functions are value arithmetic only: `ORMFormValues.j` reads and
 writes an element's text (`ORMFormValue`, `ORMFormText`,
 `ORMFormDecimalOf`…), `ORMQueryPlan.j` says and tests property list values
-(`ORMPlanSaid`, `ORMPlanIs…`).
+(`ORMPlanSaid`, `ORMPlanIs…`) and computes a value's function
+(`ORMPlanApply`: arithmetic, rounding, dates in UTC, in ICU's calendar,
+Julian before 15 October 1582), with what it shares with the forms
+(`ORMPlanDateOf`, `ORMPlanNumberText`, `ORMPlanDecimalOf`: a decimal of
+a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 
 ## Translated
 
 | ORMKit                    | Here                      |
 | ------------------------- | ------------------------- |
-| ORMQueryPlan.m            | ORMQueryPlan.j, without ORMPlanApply and computing |
+| ORMQueryPlan.m            | ORMQueryPlan.j            |
 | ORMTables.m               | ORMTables.j, without running queries |
 | ORMValidator.m            | ORMValidator.j            |
 | ORMFormValues.m           | ORMFormValues.j           |
 | ORMForm.m                 | ORMForm.j                 |
 | ORMFormSession.m          | ORMFormSession.j, asynchronous; a source given |
 | ORMFlowSession.m          | ORMFlowSession.j          |
+| ORMTuple.m                | ORMTuple.j, keyed by a text of its values |
+| ORMWindow.m               | ORMWindow.j               |
 
 ## Not here yet
 
 - The interpreter: ORMQueryInterpreter, ORMQueryPlanChecker (plan rules
-  are checked only by a checker given), ORMCursor, ORMTuple, ORMWindow,
-  ORMPlanApply; running a query of the tables.
+  are checked only by a checker given), ORMCursor; running a query of
+  the tables.
 - The sources: ORMForm+Store and ORMFormStore (the app's own context),
   ORMForm+Service, ORMFormService and ORMQueryOData (over ODataKit for
   Cappuccino).
@@ -117,11 +135,23 @@ writes an element's text (`ORMFormValue`, `ORMFormText`,
 - `unsettled` in `FormValues.cases`: four cases ORMKit answers differently
   on Apple and GNUstep. Three are the decimal-prefix bug above
   (`"2026-11-10T08:30:15.25Z"` is 2026 on Apple, 2026.25 on GNUstep; `"-"`
-  0 and NaN); one is GNUstep reading a double of thirty digits one digit
-  short (gnustep-patches). Not compared until they are fixed.
+  0 and NaN); one is GNUstep writing a real in a property list with
+  sixteen digits, so a double of seventeen comes back another
+  (gnustep-patches' `plist-real-precision`). Not compared until they are
+  fixed.
+- `unsettled` in `Computing.cases`: two cases where GNUstep makes a
+  decimal of a double with six digits (`round(123456.789, 2)` is 123457;
+  gnustep-patches' `decimal-from-double`).
 - `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
   NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
   `ORMForm.j`).
+- `CAPPUCCINO:` the fork's `CPDecimalSubtract()` makes 0 - 0 a negative
+  zero, ordered below 0: a window's sum of nothing, a negated decimal 0.
+  Fixed in the fork (`fix/decimal-subtract-zero`); until FreeCoreData for
+  Cappuccino's pin has it, `ORMPlanDecimalDifference` answers x - 0 with x.
+- `CAPPUCCINO:` the Objective-J compiler compiles `(a ? b : c) ? d : e`
+  as `a ? b : (c ? d : e)`: such a condition gets a variable
+  (`ORMWindow.j`).
 - Cappuccino's XML property list reader takes `<key></key>` for the key
   `false` (`CFPropertyList.js`: `TEXT_CONTENT` of no text is `false`; a
   `<string>` is guarded, a `<key>` not). To fix in the fork; meanwhile the
