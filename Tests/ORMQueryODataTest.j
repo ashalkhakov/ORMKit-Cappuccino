@@ -102,10 +102,11 @@
     {
         var entry = entries[i],
             file = [entry objectForKey:@"file"],
-            folder = file.substring(0, file.indexOf("/")),
+            folder = file.substring(0, file.lastIndexOf("/")),
+            modelName = folder.substring(folder.lastIndexOf("/") + 1),
             where = file + @" " + [entry objectForKey:@"at"].join("/"),
             error = nil,
-            odata = [ORMQueryOData requestForPlan:[self planOf:entry] model:[self modelAt:folder + "/" + folder + ".momd/" + folder + ".mom"]
+            odata = [ORMQueryOData requestForPlan:[self planOf:entry] model:[self modelAt:folder + "/" + modelName + ".momd/" + modelName + ".mom"]
                                             error:@ref(error)];
 
         if ([entry objectForKey:@"error"] != nil)

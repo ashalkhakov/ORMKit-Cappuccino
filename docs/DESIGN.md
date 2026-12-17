@@ -14,7 +14,7 @@ object is for, and what is not here yet.
   `ormtool` (`Scripts/fixtures.sh`), with hand-made ones for what those do
   not reach (`Plans/Language.plans`, `Tables/Handmade.ormplans`,
   `Forms/Handmade/Receive.ormform`, `Flows/Purchasing.ormflow`,
-  `Served.scenarios`). Only those
+  `Served.scenarios`, `FormService.scenarios`). Only those
   are committed; the rest is made from the ORMKit release `ORMKit.pin`
   names, in CI on Linux (ORMKit's GNUstep build), on the Mac from a build
   of ORMKit. ORMKit answers the same on both, but for the cases marked
@@ -28,6 +28,14 @@ object is for, and what is not here yet.
   so the requests must match to the byte. The scenarios' plans are written
   as ORMKit's planner writes them (a bag's group by its identifier, a
   correlated join a definition).
+- **A form's source by script.** ORMFormService is asked what a session
+  asks (read, choices, find, save one anchor or several) over a transport
+  that answers each request with the next answer of a script
+  (`FormService.scenarios`); the oracle runs ORMKit's over the same, and
+  keeps the requests and the answers. A form's own requests and saves are
+  compared on the oracle's sample values (`FormRequests.expected`): each
+  element's of its type, each repeat two keyed rows, so no key is made at
+  random.
 - **A property list holds no nil.** Where ORMKit answers nil, the oracle
   writes `(nil)`, and the test does too. A refusal of the form's own is
   said under `(form)`, not `""`: the fork's XML reader takes an empty key
@@ -145,6 +153,24 @@ exchange's target is the cursor itself, the completion in its context.
 holders): a join's request and how it is narrowed; a level's select and
 expand; a collection read once for each page's owners.
 
+**ORMForm (ORMService)**. Does: a form's read, repeats, choices and finding
+as ORMQueryOData requests; its save as an ORMFormRequest (information
+holder: method, path, headers, a JSON body written by ODataKit's
+`OISJSONText`); its action's; what an error body says by element. The save
+is made by an **ORMFormSave** (structurer, not in ORMKit, whose method of
+two hundred lines it is): knows the instance, the original, the entity and
+subtype saved and a body by owned group; decides whether the object is new
+and what of each element is sent (a value, a bound reference, a set of
+choices or its delta, a repeat's rows or their delta).
+
+**ORMFormService** (service provider, ORMFormSource). Knows the service's
+root, the model and the transport. Does: reads a form (its own reads and
+repeats with it) a page at a time, choices, finds a reference, saves one
+anchor (POST, PATCH with If-Match, or the action) or several as a `$batch`
+of one change set, and says the refusals by element. An exchange's
+completion is its context. `ORMFormSession -useServiceRoot:model:transport:`
+makes one its source.
+
 Free functions are value arithmetic only: `ORMFormValues.j` reads and
 writes an element's text (`ORMFormValue`, `ORMFormText`,
 `ORMFormDecimalOf`…), `ORMQueryPlan.j` says and tests property list values
@@ -170,15 +196,16 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 | ORMCursor.m               | ORMCursor.j; one thread, so no locks |
 | ORMQueryInterpreter.m     | ORMQueryInterpreter.j: ORMQueryResult only |
 | ORMQueryOData.m           | ORMQueryOData.j: answers are JSON objects, not dictionaries; identity maps are `Map`s |
+| ORMForm+Service.m         | ORMForm+Service.j: bodies are JSON objects; the save made by ORMFormSave |
+| ORMFormService.m          | ORMFormService.j: answers and bodies are JSON text |
 
 ## Not here yet
 
 - The interpreter: ORMQueryInterpreter, ORMQueryPlanChecker (plan rules
   are checked only by a checker given); running a query of the tables
   against the app's own context.
-- The sources: ORMForm+Service and ORMFormService (over ODataKit for
-  Cappuccino). Not ORMForm+Store and ORMFormStore (the app's own context):
-  no app here keeps one.
+- The app's own store as a source: ORMForm+Store and ORMFormStore. Not
+  planned: the apps this is for read and save through their service.
 - ORMSaveHook and ORMJoinedObject.
 
 ## Bugs matched or worked around

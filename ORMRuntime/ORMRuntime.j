@@ -20,5 +20,7 @@
 @import "ORMValidator.j"
 @import "ORMFormValues.j"
 @import "ORMForm.j"
+@import "ORMForm+Service.j"
+@import "ORMFormService.j"
 @import "ORMFormSession.j"
 @import "ORMFlowSession.j"

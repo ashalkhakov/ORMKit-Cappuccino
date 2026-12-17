@@ -55,6 +55,7 @@
 
 @import <Foundation/Foundation.j>
 @import "ORMForm.j"
+@import "ORMFormService.j"
 
 var ORMFormSessionError = function(text)
 {
@@ -129,8 +130,13 @@ var ORMFormSessionError = function(text)
     _source = source;
 }
 
-// LATER: -useContext:saving: (ORMFormStore, the app's own store) and
-// -useServiceRoot:model:transport: (ORMFormService, over ODataKit).
+/* Against the service at the root (an ORMFormService), its names the
+   model's, its requests sent by the transport (nil: XMLHttpRequest).
+   Not -useContext:saving: (ORMFormStore, the app's own store): not here. */
+- (void)useServiceRoot:(CPURL)root model:(CPManagedObjectModel)model transport:(id)transport
+{
+    _source = [[ORMFormService alloc] initWithServiceRoot:root model:model transport:transport];
+}
 
 #pragma mark The values
 

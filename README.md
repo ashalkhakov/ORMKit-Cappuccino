@@ -21,7 +21,11 @@ reads those tables and runs them, without the model:
   the other forms it is saved with; makes its instance; and says each
   refusal at the element it is of.
 - **ORMFormSession** is a form being filled in: it opens, offers choices,
-  finds references, and saves through a source, all asynchronously.
+  finds references, and saves through a source, all asynchronously: the
+  model's OData service (**ORMFormService**), or one of the app's.
+- **ORMQueryOData** reads a plan from an OData service, a page at a time:
+  its filter, joins and aggregates as the service's requests, the rest
+  checked on the answers.
 - **ORMFlowSession** goes through a flow's screens (`.ormflow`): where each
   way leads and what it gives.
 
@@ -38,12 +42,12 @@ var validator = [ORMValidator validatorNamed:@"Fleet" error:nil],
 if (![validator validate:vehicle error:@ref(error)])
     ... [error userInfo] has the rules violated ...
 
-// A form, against a source of the app's (the store's and the service's
-// sources come later):
+// A form, against the model's OData service (or [session useSource:] for
+// a source of the app's):
 var form = [ORMForm formNamed:@"RecordFillUp" error:nil],
     session = [[ORMFormSession alloc] initWithForm:form given:@{ @"vehicle": vehicleKey }];
 
-[session useSource:source];
+[session useServiceRoot:[CPURL URLWithString:@"/odata/"] model:model transport:nil];
 [session openWithCompletion:function(error)
 {
     [session setValue:@"12345" forElement:@"mileageQuantity" completion:function()

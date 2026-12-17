@@ -43,6 +43,20 @@
  * text, the query, the notes, whether it is complete, and its URL at
  * http://example.test/odata/; or why there is none.
  *
+ * Tests/Fixtures/FormRequests.expected: for every form beside its model,
+ * what it asks of the model's service (ORMForm+Service): the read, each
+ * repeat's rows, choices and references found as requests' text; a save of
+ * sample values (each element's of its type, each repeat two keyed rows)
+ * as new, and as changed (other values, a row changed, one added, one
+ * gone); its action's; and what three error bodies say by element.
+ *
+ * Tests/Fixtures/FormService.expected: for each scenario of
+ * Tests/Fixtures/FormService.scenarios, what ORMFormService asks (each
+ * request's method, URL, the headers a save sets, its body) of a transport
+ * that answers each with the scenario's next answer, and what it answers:
+ * a read's instance and ETag, choices' keys, a found key, a save's keys or
+ * errors by element ("(form)" for the form's own), or why not.
+ *
  * Tests/Fixtures/Served.expected: for each plan of
  * Tests/Fixtures/Served.scenarios, read from ODataKit's ODataService over
  * the scenarios' population (objects made as Validation.scenarios's, then
@@ -1096,6 +1110,325 @@ ORMServedValue(id value)
 
 @end
 
+/* JSON as a property list says it: { null }, { decimal } where it cannot. */
+static id
+ORMListedJSON(id json)
+{
+	if (json == nil || json == [NSNull null]) {
+		return @{ @"null": @YES };
+	}
+	if ([json isKindOfClass:[NSDecimalNumber class]]) {
+		return @{ @"decimal": [json stringValue] };
+	}
+	if ([json isKindOfClass:[NSArray class]]) {
+		NSMutableArray *listed = [NSMutableArray array];
+		for (id each in json) {
+			[listed addObject:ORMListedJSON(each)];
+		}
+		return listed;
+	}
+	if ([json isKindOfClass:[NSDictionary class]]) {
+		NSMutableDictionary *listed = [NSMutableDictionary dictionary];
+		for (NSString *key in json) {
+			[listed setObject:ORMListedJSON([json objectForKey:key]) forKey:key];
+		}
+		return listed;
+	}
+	return json;
+}
+
+/* Records what a form asks of its model's OData service (ORMForm+Service):
+ * its requests, its saves of sample values, and what an error body says
+ * of its elements. */
+@interface ORMFormServiceOracle : NSObject
+- (NSDictionary *)answersOf:(ORMForm *)form model:(NSManagedObjectModel *)model;
+@end
+
+@implementation ORMFormServiceOracle
+
+/* A sample text of the element's type, the nth. */
+- (NSString *)sampleTextOf:(ORMFormElement *)element at:(NSUInteger)n
+{
+	NSString *type = element.schemaType ?: @"";
+	if ([element.kind isEqualToString:@"subtype"]) {
+		return [element.items count] > 0 ? [element.items objectAtIndex:n % [element.items count]] : @"";
+	}
+	if ([type isEqualToString:@"xsd:integer"] || [type hasSuffix:@"Integer"]) {
+		return [NSString stringWithFormat:@"%lu", (unsigned long)n + 7];
+	}
+	if ([type isEqualToString:@"xsd:decimal"] || [type isEqualToString:@"xsd:double"]) {
+		return [NSString stringWithFormat:@"%lu.5", (unsigned long)n + 7];
+	}
+	if ([type isEqualToString:@"xsd:boolean"]) {
+		return n % 2 == 0 ? @"true" : @"false";
+	}
+	if ([type isEqualToString:@"xsd:date"]) {
+		return [NSString stringWithFormat:@"2026-11-%02lu", (unsigned long)n + 10];
+	}
+	if ([type isEqualToString:@"xsd:dateTime"]) {
+		return [NSString stringWithFormat:@"2026-11-10T08:30:%02luZ", (unsigned long)n + 15];
+	}
+	/* Text, or a UUID: one that is both. */
+	return [NSString stringWithFormat:@"00000000-0000-4000-8000-%012lu", (unsigned long)n + 7];
+}
+
+/* The nth sample instance: each element a value of its type (a set of
+ * choices two), each repeat two rows, keyed. */
+- (NSMutableDictionary *)sampleInstanceOf:(ORMForm *)form at:(NSUInteger)n
+{
+	NSMutableDictionary *instance = [NSMutableDictionary dictionary];
+	for (ORMFormElement *element in form.elements) {
+		NSString *text = [self sampleTextOf:element at:n];
+		if (element.many) {
+			text = [NSString stringWithFormat:@"%@ %@", text, [self sampleTextOf:element at:n + 1]];
+		}
+		[instance setObject:text forKey:element.name];
+	}
+	for (NSString *name in [form repeatNames]) {
+		ORMForm *repeat = [form repeatNamed:name];
+		NSMutableArray *rows = [NSMutableArray array];
+		for (NSUInteger row = 0; row < 2; row++) {
+			NSMutableDictionary *each = [self sampleInstanceOf:repeat at:n + row];
+			ORMFormElement *key = [repeat elementNamed:repeat.keyElement ?: @""];
+			if (key != nil) {
+				[each setObject:[self sampleTextOf:key at:row] forKey:key.name];
+			}
+			[rows addObject:each];
+		}
+		[instance setObject:rows forKey:name];
+	}
+	return instance;
+}
+
+- (id)listedRequest:(ORMFormRequest *)request error:(NSError *)error
+{
+	if (request == nil) {
+		return @{ @"error": [error localizedDescription] ?: @"" };
+	}
+	return @{ @"method": request.method, @"path": request.path, @"headers": request.headers, @"body": ORMListedJSON(request.body) };
+}
+
+- (NSString *)textOf:(ORMQueryOData *)request error:(NSError *)error
+{
+	return request != nil ? [request requestText] : [@"error: " stringByAppendingString:[error localizedDescription] ?: @""];
+}
+
+- (NSDictionary *)answersOf:(ORMForm *)form model:(NSManagedObjectModel *)model
+{
+	NSMutableDictionary *answers = [NSMutableDictionary dictionary];
+	NSMutableDictionary *first = [self sampleInstanceOf:form at:0];
+	NSString *key = [first objectForKey:form.keyElement ?: @""] ?: @"7";
+	NSError *error = nil;
+	[answers setObject:[self textOf:[form readRequestForKey:key model:model error:&error] error:error] forKey:@"read"];
+	NSMutableDictionary *repeats = [NSMutableDictionary dictionary];
+	for (NSString *name in [form repeatNames]) {
+		error = nil;
+		[repeats setObject:[self textOf:[form rowsRequestOfRepeat:name linkedTo:key model:model error:&error] error:error] forKey:name];
+	}
+	[answers setObject:repeats forKey:@"repeats"];
+	NSMutableDictionary *choices = [NSMutableDictionary dictionary];
+	for (NSString *name in [form choiceNames]) {
+		error = nil;
+		[choices setObject:[self textOf:[form choicesRequestNamed:name values:first model:model error:&error] error:error] forKey:name];
+	}
+	[answers setObject:choices forKey:@"choices"];
+	NSMutableDictionary *identify = [NSMutableDictionary dictionary];
+	for (NSString *name in [form identifiedNames]) {
+		error = nil;
+		[identify setObject:[self textOf:[form identifyRequestNamed:name values:first model:model error:&error] error:error] forKey:name];
+	}
+	[answers setObject:identify forKey:@"identify"];
+	/* New; then changed: other values, a row changed, one added, one gone. */
+	error = nil;
+	[answers setObject:[self listedRequest:[form saveRequestFor:first original:nil etag:nil model:model error:&error] error:error]
+	            forKey:@"saveNew"];
+	NSMutableDictionary *second = [self sampleInstanceOf:form at:1];
+	if (form.keyElement != nil) {
+		[second setObject:key forKey:form.keyElement];
+	}
+	for (NSString *name in [form repeatNames]) {
+		NSArray *had = [first objectForKey:name];
+		NSMutableArray *rows = [NSMutableArray arrayWithArray:[second objectForKey:name]];
+		ORMForm *repeat = [form repeatNamed:name];
+		if ([rows count] == 2 && repeat.keyElement != nil) {
+			[[rows objectAtIndex:0] setObject:[[had objectAtIndex:0] objectForKey:repeat.keyElement] ?: @"" forKey:repeat.keyElement];
+			[[rows objectAtIndex:1] setObject:[self sampleTextOf:[repeat elementNamed:repeat.keyElement] at:5] forKey:repeat.keyElement];
+		}
+		[second setObject:rows forKey:name];
+	}
+	error = nil;
+	[answers setObject:[self listedRequest:[form saveRequestFor:second original:first etag:@"W/\"3\"" model:model error:&error] error:error]
+	            forKey:@"saveChanged"];
+	error = nil;
+	[answers setObject:[self listedRequest:[form actionRequestFor:first model:model error:&error] error:error] forKey:@"action"];
+	/* Refusals: a detail for each element's property and one for none;
+	 * the error's own. */
+	NSMutableArray *details = [NSMutableArray array];
+	for (ORMFormElement *element in form.elements) {
+		NSString *property = [element.path lastObject] ?: element.name;
+		NSString *wire = [property length] > 0
+			? [[[property substringToIndex:1] uppercaseString] stringByAppendingString:[property substringFromIndex:1]] : property;
+		[details addObject:@{ @"target": wire, @"message": [NSString stringWithFormat:@"%@ is wrong.", element.name] }];
+	}
+	[details addObject:@{ @"target": @"Nothing", @"message": @"Nothing is wrong." }];
+	NSData *detailed = [NSJSONSerialization dataWithJSONObject:@{ @"error": @{ @"code": @"400", @"message": @"No.", @"details": details } }
+	                                                   options:0 error:NULL];
+	NSData *plain = [@"{\"error\":{\"code\":\"409\",\"message\":\"Changed meanwhile.\"}}" dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *none = [@"not json" dataUsingEncoding:NSUTF8StringEncoding];
+	/* The form's own under "(form)": the fork reads an empty key as false. */
+	NSMutableArray *refusals = [NSMutableArray array];
+	for (NSData *body in @[ detailed, plain, none ]) {
+		NSMutableDictionary *said = [[form elementErrorsOfResponse:body model:model] mutableCopy];
+		if ([said objectForKey:@""] != nil) {
+			[said setObject:[said objectForKey:@""] forKey:@"(form)"];
+			[said removeObjectForKey:@""];
+		}
+		[refusals addObject:said];
+	}
+	[answers setObject:refusals forKey:@"refusals"];
+	[answers setObject:[[NSString alloc] initWithData:detailed encoding:NSUTF8StringEncoding] forKey:@"refusal"];
+	[answers setObject:@{ @"first": first, @"second": second } forKey:@"samples"];
+	return answers;
+}
+
+@end
+
+/* A transport that answers each request with the next answer of a script
+ * ({ status, body }; status 0, no response), and keeps the requests: the
+ * method, the URL, the headers a save sets, the body as JSON. */
+@interface ORMScriptedTransport : NSObject <ODataTransport>
+@property (nonatomic, strong) NSMutableArray *answers;
+@property (nonatomic, readonly) NSMutableArray *requests;
+@end
+
+@implementation ORMScriptedTransport
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_requests = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+	NSDictionary *answer = [self.answers count] > 0 ? [self.answers firstObject] : @{ @"status": @500, @"body": @"" };
+	if ([self.answers count] > 0) {
+		[self.answers removeObjectAtIndex:0];
+	}
+	NSURLRequest *request = exchange.request;
+	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+	for (NSString *name in @[ @"Content-Type", @"Prefer", @"If-Match", @"Accept" ]) {
+		NSString *value = [request valueForHTTPHeaderField:name];
+		if (value != nil) {
+			[headers setObject:value forKey:name];
+		}
+	}
+	id body = [request.HTTPBody length] > 0 ? [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:NULL] : nil;
+	[_requests addObject:@{ @"method": request.HTTPMethod ?: @"GET", @"url": [request.URL absoluteString], @"headers": headers,
+	                        @"body": body != nil ? ORMListedJSON(body) : @"(none)" }];
+	NSInteger status = [[answer objectForKey:@"status"] integerValue];
+	exchange.URLResponse = status != 0 ? [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1"
+	                                                              headerFields:@{ @"Content-Type": @"application/json" }]
+	                                   : nil;
+	exchange.data = [[answer objectForKey:@"body"] dataUsingEncoding:NSUTF8StringEncoding];
+	[exchange finish];
+}
+
+@end
+
+/* Asks ORMFormService what each scenario of FormService.scenarios asks,
+ * over a scripted transport, and records the requests and the answer. */
+@interface ORMFormSourceOracle : NSObject
+- (NSDictionary *)answerOf:(NSDictionary *)scenario fixtures:(NSString *)fixtures;
+@end
+
+@implementation ORMFormSourceOracle
+
+- (id)orNil:(id)value
+{
+	return value ?: @"(nil)";
+}
+
+/* The errors as a property list holds them: the form's own under "(form)". */
+- (id)errorsSaid:(NSDictionary *)errors
+{
+	if (errors == nil) {
+		return @"(nil)";
+	}
+	NSMutableDictionary *said = [errors mutableCopy];
+	if ([said objectForKey:@""] != nil) {
+		[said setObject:[said objectForKey:@""] forKey:@"(form)"];
+		[said removeObjectForKey:@""];
+	}
+	return said;
+}
+
+- (id)given:(id)value
+{
+	return [value isEqual:@"(none)"] ? [NSNull null] : value;
+}
+
+- (NSDictionary *)answerOf:(NSDictionary *)scenario fixtures:(NSString *)fixtures
+{
+	NSMutableArray *forms = [NSMutableArray array];
+	NSManagedObjectModel *model = nil;
+	for (NSString *file in [scenario objectForKey:@"forms"]) {
+		NSData *data = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:file]];
+		[forms addObject:[ORMForm formWithPropertyList:[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL]
+		                                         error:NULL]];
+		NSString *folder = [file stringByDeletingLastPathComponent];
+		NSString *mom = [NSString stringWithFormat:@"%@/%@.momd/%@.mom", folder, [folder lastPathComponent], [folder lastPathComponent]];
+		model = model ?: [[NSManagedObjectModel alloc] initWithContentsOfURL:[NSURL fileURLWithPath:[fixtures stringByAppendingPathComponent:mom]]];
+	}
+	ORMScriptedTransport *transport = [[ORMScriptedTransport alloc] init];
+	transport.answers = [[scenario objectForKey:@"answers"] mutableCopy];
+	ORMFormService *service = [[ORMFormService alloc] initWithServiceRoot:ORMServiceRoot() model:model transport:transport];
+	NSString *op = [scenario objectForKey:@"op"];
+	NSDictionary *values = [[scenario objectForKey:@"instances"] firstObject];
+	NSString *name = [scenario objectForKey:@"choice"];
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	__block NSDictionary *answer = nil;
+	if ([op isEqualToString:@"save"]) {
+		NSMutableArray *originals = [NSMutableArray array], *etags = [NSMutableArray array];
+		for (id each in [scenario objectForKey:@"originals"]) {
+			[originals addObject:[self given:each]];
+		}
+		for (id each in [scenario objectForKey:@"etags"]) {
+			[etags addObject:[self given:each]];
+		}
+		[service saveForms:forms instances:[scenario objectForKey:@"instances"] originals:originals etags:etags
+		        completion:^(NSArray *keys, NSDictionary *errors, NSError *error) {
+			answer = @{ @"keys": [self orNil:keys], @"errors": [self errorsSaid:errors], @"error": [self orNil:[error localizedDescription]] };
+			dispatch_semaphore_signal(done);
+		}];
+	} else if ([op isEqualToString:@"read"]) {
+		[service readKey:[scenario objectForKey:@"key"] form:[forms firstObject]
+		      completion:^(NSDictionary *instance, NSString *etag, NSError *error) {
+			answer = @{ @"instance": [self orNil:instance], @"etag": [self orNil:etag], @"error": [self orNil:[error localizedDescription]] };
+			dispatch_semaphore_signal(done);
+		}];
+	} else if ([op isEqualToString:@"choices"]) {
+		[service choicesNamed:name form:[forms firstObject] values:values completion:^(NSArray *keys, NSError *error) {
+			answer = @{ @"keys": [self orNil:keys], @"error": [self orNil:[error localizedDescription]] };
+			dispatch_semaphore_signal(done);
+		}];
+	} else {
+		[service identifiedKeyNamed:name form:[forms firstObject] values:values completion:^(NSString *key, NSError *error) {
+			answer = @{ @"key": [self orNil:key], @"error": [self orNil:[error localizedDescription]] };
+			dispatch_semaphore_signal(done);
+		}];
+	}
+	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC))) != 0) {
+		answer = @{ @"error": @"no answer" };
+	}
+	return @{ @"name": [scenario objectForKey:@"name"], @"requests": transport.requests, @"answer": answer,
+	          @"unanswered": @([transport.answers count]) };
+}
+
+@end
+
 int
 main(int argc, const char *argv[])
 {
@@ -1109,6 +1442,7 @@ main(int argc, const char *argv[])
 		ORMPlanOracle *oracle = [[ORMPlanOracle alloc] init];
 		ORMTablesOracle *tables = [[ORMTablesOracle alloc] init];
 		ORMRequestOracle *requests = [[ORMRequestOracle alloc] init];
+		NSMutableArray *formRequests = [NSMutableArray array];
 		NSMutableArray *forms = [NSMutableArray array];
 		NSMutableArray *flows = [NSMutableArray array];
 		BOOL read = YES;
@@ -1126,12 +1460,18 @@ main(int argc, const char *argv[])
 			read = [oracle recordPlansIn:list file:file at:@[]] && read;
 			/* Plans beside their model, Model/Model.momd: their requests. */
 			NSString *folder = [file stringByDeletingLastPathComponent];
+			NSString *modelName = [folder lastPathComponent];
 			NSString *mom = [folder length] > 0
-				? [NSString stringWithFormat:@"%@/%@.momd/%@.mom", folder, folder, folder] : nil;
+				? [NSString stringWithFormat:@"%@/%@.momd/%@.mom", folder, modelName, modelName] : nil;
 			if (mom != nil && [files fileExistsAtPath:[fixtures stringByAppendingPathComponent:mom]]) {
 				NSManagedObjectModel *model = [[NSManagedObjectModel alloc]
 					initWithContentsOfURL:[NSURL fileURLWithPath:[fixtures stringByAppendingPathComponent:mom]]];
 				[requests recordPlansIn:list file:file at:@[] model:model];
+				ORMForm *served = [extension isEqualToString:@"ormform"] ? [ORMForm formWithPropertyList:list error:NULL] : nil;
+				if (served != nil) {
+					[formRequests addObject:@{ @"file": file, @"model": mom,
+					                           @"answers": [[[ORMFormServiceOracle alloc] init] answersOf:served model:model] }];
+				}
 			}
 			if ([extension isEqualToString:@"ormform"]) {
 				NSError *error = nil;
@@ -1171,9 +1511,16 @@ main(int argc, const char *argv[])
 		NSData *servedData = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"Served.scenarios"]];
 		read = [served recordScenarios:[NSPropertyListSerialization propertyListWithData:servedData options:0 format:NULL error:NULL]
 		                      fixtures:fixtures] && read;
+		NSMutableArray *sourced = [NSMutableArray array];
+		NSData *sourceData = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"FormService.scenarios"]];
+		for (NSDictionary *scenario in [NSPropertyListSerialization propertyListWithData:sourceData options:0 format:NULL error:NULL]) {
+			[sourced addObject:[[[ORMFormSourceOracle alloc] init] answerOf:scenario fixtures:fixtures]];
+		}
 		if (!ORMWriteExpected(oracle.entries, fixtures, @"Plans.expected")
+		    || !ORMWriteExpected(sourced, fixtures, @"FormService.expected")
 		    || !ORMWriteExpected(requests.entries, fixtures, @"Requests.expected")
 		    || !ORMWriteExpected(served.entries, fixtures, @"Served.expected")
+		    || !ORMWriteExpected(formRequests, fixtures, @"FormRequests.expected")
 		    || !ORMWriteExpected(computed, fixtures, @"Computing.expected")
 		    || !ORMWriteExpected(validation.entries, fixtures, @"Validation.expected")
 		    || !ORMWriteExpected(tables.entries, fixtures, @"Tables.expected")
