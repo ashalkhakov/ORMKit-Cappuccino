@@ -17,7 +17,7 @@ for file in "$@"; do
     else
         status=1
         printf '%-52s FAIL %s\n' "$(basename "$file" .j)" "$(printf '%s\n' "$output" | grep -E '^Test suite failed|^ERROR line [0-9]' | head -1 | cut -c1-150)"
-        [ $verbose = yes ] && printf '%s\n' "$output" | grep -E '^addError|^addFailure|^ERROR' | cut -c1-400
+        [ $verbose = yes ] && printf '%s\n' "$output" | grep -E '^addError|^addFailure|^ERROR' | cut -c1-4000
     fi
 done
 exit $status

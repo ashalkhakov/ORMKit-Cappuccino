@@ -150,7 +150,7 @@ var ORMTestHolds = function(key, comparison, bound)
             }
     }
 
-    [self assert:[] equals:mismatches];
+    [self assert:@"" equals:mismatches.join(" | ")];
 }
 
 /* No comparison holds of none, or of a comparison it has not: a count or
@@ -195,7 +195,7 @@ var ORMTestHolds = function(key, comparison, bound)
                 mismatches.push(part + " <= " + bound);
     }
 
-    [self assert:[] equals:mismatches];
+    [self assert:@"" equals:mismatches.join(" | ")];
     [self assertTrue:[ORMWindowsOf(tuples, 1, 2, [], @"count", ORMWindowCompare) isKindOfClass:[ORMWindow class]]];
 }
 

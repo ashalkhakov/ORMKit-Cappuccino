@@ -81,7 +81,7 @@
                 + ORMPlanSaid(answer) + ", not " + [expected[i] objectForKey:@"kind"] + " " + ([expected[i] objectForKey:@"value"] || ""));
     }
 
-    [self assert:[] equals:mismatches];
+    [self assert:@"" equals:mismatches.join(" | ")];
 }
 
 /* Today, which the oracle cannot answer for a later moment: the start of
