@@ -31,7 +31,8 @@
         [[nil, 2], [[CPNull null], 2]],
         [[YES], [1]],
         [[[1, 2]], [[1, 2]]],
-        [[@{ @"b": 1, @"a": 2 }], [@{ @"a": 2, @"b": 1 }]]
+        [[@{ @"b": 1, @"a": 2 }], [@{ @"a": 2, @"b": 1 }]],
+        [[{ "Id": 3, "Site": { "Code": "N" }, "Note": null }], [{ "Note": null, "Site": { "Code": "N" }, "Id": 3.0 }]]
     ];
 
     for (var i = 0; i < same.length; i++)
@@ -55,7 +56,9 @@
         [[new Date(0)], [0]],
         [[[CPDecimalNumber decimalNumberWithString:@"1.25"]], [1.2]],
         [[@"a,b"], [@"a", @"b"]],
-        [[[CPObject new]], [[CPObject new]]]
+        [[[CPObject new]], [[CPObject new]]],
+        [[{ "Id": 3 }], [{ "Id": 4 }]],
+        [[{ "Id": 3 }], [{ "Id": 3, "Note": "x" }]]
     ];
 
     for (var i = 0; i < other.length; i++)

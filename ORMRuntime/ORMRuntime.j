@@ -15,6 +15,7 @@
 @import "ORMWindow.j"
 @import "ORMQueryInterpreter.j"
 @import "ORMCursor.j"
+@import "ORMQueryOData.j"
 @import "ORMTables.j"
 @import "ORMValidator.j"
 @import "ORMFormValues.j"

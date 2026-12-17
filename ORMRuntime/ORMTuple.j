@@ -69,6 +69,19 @@ function ORMTupleKeyOf(/* id */ value)
     if (value.isa)
         return "&" + [value UID];
 
+    /* An object of a service's JSON, which ORMKit has as a dictionary: by
+       its members, null among them none. */
+    if (typeof value === "object")
+    {
+        var names = Object.keys(value).sort(),
+            members = [];
+
+        for (var i = 0; i < names.length; i++)
+            members.push(JSON.stringify(names[i]) + ":" + ORMTupleKeyOf(value[names[i]]));
+
+        return "{" + members.join(",") + "}";
+    }
+
     return "?" + String(value);
 }
 

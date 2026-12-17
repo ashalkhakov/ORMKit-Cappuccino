@@ -2,7 +2,7 @@
  *
  * The oracle: what ORMKit's own ORMRuntime answers of the fixtures, written
  * where the Objective-J tests read it as what they must answer too. It
- * links ORMRuntime only, as an app does.
+ * links ORMRuntime, as an app does, and ODataService to serve to it.
  *
  *   Scripts/oracle.sh   (builds this against a NativeORM2 checkout's
  *                        ORMRuntime.framework and runs it)
@@ -37,6 +37,21 @@
  * Tests/Fixtures/Computing.cases, what ORMPlanApply answers
  * (ORMComputingOracle).
  *
+ * Tests/Fixtures/Requests.expected: for every plan in the tables and forms
+ * of a model folder (Model/Model.momd beside them), where it is, and its
+ * request to an OData service of the model (ORMQueryOData): the requests'
+ * text, the query, the notes, whether it is complete, and its URL at
+ * http://example.test/odata/; or why there is none.
+ *
+ * Tests/Fixtures/Served.expected: for each plan of
+ * Tests/Fixtures/Served.scenarios, read from ODataKit's ODataService over
+ * the scenarios' population (objects made as Validation.scenarios's, then
+ * saved), page by page: the request's text, every exchange (the URL asked,
+ * the status, the body) in the order made, and each page's titles and rows
+ * (a value as JSON says it, else { null }, { decimal }, { date }). The
+ * Objective-J test replays the exchanges, so a URL it asks that is not
+ * recorded fails it. ODataService is the oracle's only other link.
+ *
  * Tests/Fixtures/Forms.expected: for every form (.ormform), what its
  * contract answers (ORMFormOracle: its elements, inputs, choices and their
  * plans for given values, references found by values, repeats, parts,
@@ -47,10 +62,21 @@
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
 #import <ORMRuntime/ORMRuntime.h>
+#import <ODataKit/ODataTransport.h>
+#import <ODataService/ODataService.h>
 
 NSString *ORMFormText(id value, NSString *schemaType, NSString *keyName);
 NSArray<NSString *> *ORMFormKeysOf(NSString *text);
 id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **problem);
+
+/* Whether a property list is a plan: a dictionary with columns, reading an
+ * entity or a union. */
+static BOOL
+ORMIsPlanList(id list)
+{
+	return [list isKindOfClass:[NSDictionary class]] && [list objectForKey:@"columns"] != nil
+		&& ([list objectForKey:@"entity"] != nil || [list objectForKey:@"variants"] != nil);
+}
 
 /* What the form's values are, both ways. */
 @interface ORMFormValuesOracle : NSObject
@@ -569,12 +595,6 @@ id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **pr
 }
 
 /* A plan is a dictionary with columns, reading an entity or a union. */
-- (BOOL)isPlan:(id)list
-{
-	return [list isKindOfClass:[NSDictionary class]] && [list objectForKey:@"columns"] != nil
-		&& ([list objectForKey:@"entity"] != nil || [list objectForKey:@"variants"] != nil);
-}
-
 - (NSDictionary *)entryOf:(ORMQueryPlan *)plan file:(NSString *)file at:(NSArray *)path
 {
 	NSMutableDictionary *entry = [NSMutableDictionary dictionary];
@@ -594,7 +614,7 @@ id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **pr
 
 - (BOOL)recordPlansIn:(id)list file:(NSString *)file at:(NSArray *)path
 {
-	if ([self isPlan:list]) {
+	if (ORMIsPlanList(list)) {
 		NSError *error = nil;
 		ORMQueryPlan *plan = [ORMQueryPlan planWithPropertyList:list error:&error];
 		if (plan == nil) {
@@ -720,6 +740,9 @@ id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **pr
  * decimal. */
 - (id)valueOf:(id)given
 {
+	if ([given isKindOfClass:[NSDictionary class]] && [given objectForKey:@"uuid"] != nil) {
+		return [[NSUUID alloc] initWithUUIDString:[given objectForKey:@"uuid"]];
+	}
 	if ([given isKindOfClass:[NSDictionary class]] && [given objectForKey:@"decimal"] != nil) {
 		return [NSDecimalNumber decimalNumberWithString:[given objectForKey:@"decimal"]
 		                                         locale:[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"]];
@@ -847,6 +870,232 @@ ORMWriteExpected(NSArray *entries, NSString *fixtures, NSString *name)
 	return YES;
 }
 
+static NSURL *
+ORMServiceRoot(void)
+{
+	return [NSURL URLWithString:@"http://example.test/odata/"];
+}
+
+/* Records each fixture plan's request to an OData service of its model. */
+@interface ORMRequestOracle : NSObject
+@property (nonatomic, readonly) NSMutableArray *entries;
+- (void)recordPlansIn:(id)list file:(NSString *)file at:(NSArray *)path model:(NSManagedObjectModel *)model;
+@end
+
+@implementation ORMRequestOracle
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_entries = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (NSDictionary *)entryOf:(ORMQueryPlan *)plan model:(NSManagedObjectModel *)model
+{
+	NSError *error = nil;
+	ORMQueryOData *odata = [ORMQueryOData requestForPlan:plan model:model error:&error];
+	if (odata == nil) {
+		return @{ @"error": [error localizedDescription] ?: @"" };
+	}
+	NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+	[entry setObject:[odata requestText] forKey:@"text"];
+	[entry setObject:[odata queryText] forKey:@"query"];
+	[entry setObject:[odata notes] forKey:@"notes"];
+	[entry setObject:@([odata isComplete]) forKey:@"complete"];
+	NSURL *url = [odata URLWithServiceRoot:ORMServiceRoot() error:NULL];
+	if (url != nil) {
+		[entry setObject:[url absoluteString] forKey:@"url"];
+	}
+	return entry;
+}
+
+- (void)recordPlansIn:(id)list file:(NSString *)file at:(NSArray *)path model:(NSManagedObjectModel *)model
+{
+	if (ORMIsPlanList(list)) {
+		ORMQueryPlan *plan = [ORMQueryPlan planWithPropertyList:list error:NULL];
+		if (plan != nil) {
+			NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithDictionary:[self entryOf:plan model:model]];
+			[entry setObject:file forKey:@"file"];
+			[entry setObject:path forKey:@"at"];
+			[_entries addObject:entry];
+		}
+	}
+	if ([list isKindOfClass:[NSDictionary class]]) {
+		for (NSString *key in [[list allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			[self recordPlansIn:[list objectForKey:key] file:file at:[path arrayByAddingObject:key] model:model];
+		}
+	} else if ([list isKindOfClass:[NSArray class]]) {
+		for (NSUInteger i = 0; i < [list count]; i++) {
+			[self recordPlansIn:[list objectAtIndex:i] file:file at:[path arrayByAddingObject:@(i)] model:model];
+		}
+	}
+}
+
+@end
+
+/* A transport that hands each exchange to the service and keeps what it
+ * answered: the URL asked, the status, the body. */
+@interface ORMRecordingTransport : NSObject <ODataTransport>
+@property (nonatomic, strong) id<ODataTransport> service;
+@property (nonatomic, readonly) NSMutableArray *exchanges;
+@end
+
+@implementation ORMRecordingTransport
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_exchanges = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+	ODataExchange *inner = [[ODataExchange alloc] initWithRequest:exchange.request target:self
+	                                                       action:@selector(serviceDidFinish:)];
+	inner.context = exchange;
+	[self.service startExchange:inner];
+}
+
+- (void)serviceDidFinish:(ODataExchange *)inner
+{
+	ODataExchange *outer = inner.context;
+	NSInteger status = [inner.URLResponse isKindOfClass:[NSHTTPURLResponse class]]
+		? ((NSHTTPURLResponse *)inner.URLResponse).statusCode : 0;
+	NSString *body = inner.data != nil ? [[NSString alloc] initWithData:inner.data encoding:NSUTF8StringEncoding] : nil;
+	NSMutableDictionary *recorded = [NSMutableDictionary dictionaryWithDictionary:@{
+		@"url": [inner.request.URL absoluteString], @"status": @(status), @"body": body ?: @"" }];
+	if (inner.error != nil) {
+		[recorded setObject:[inner.error localizedDescription] ?: @"" forKey:@"error"];
+	}
+	@synchronized (self) {
+		[_exchanges addObject:recorded];
+	}
+	outer.URLResponse = inner.URLResponse;
+	outer.data = inner.data;
+	outer.error = inner.error;
+	[outer finish];
+}
+
+@end
+
+/* A row's value as a property list says it: JSON's own, else what it is. */
+static id
+ORMServedValue(id value)
+{
+	if (value == nil || value == [NSNull null]) {
+		return @{ @"null": @YES };
+	}
+	if ([value isKindOfClass:[NSDecimalNumber class]]) {
+		return @{ @"decimal": [value stringValue] };
+	}
+	if ([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) {
+		return value;
+	}
+	if ([value isKindOfClass:[NSDate class]]) {
+		return @{ @"date": @([value timeIntervalSince1970]) };
+	}
+	return @{ @"other": [value description] };
+}
+
+/* Reads each plan of Served.scenarios from an ODataService over the
+ * population, and records the exchanges and the pages. */
+@interface ORMServedOracle : NSObject
+@property (nonatomic, readonly) NSMutableArray *entries;
+- (BOOL)recordScenarios:(NSDictionary *)list fixtures:(NSString *)fixtures;
+@end
+
+@implementation ORMServedOracle
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_entries = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (NSArray *)pagesOf:(ORMQueryODataCursor *)cursor size:(NSUInteger)size error:(NSString **)failure
+{
+	NSMutableArray *pages = [NSMutableArray array];
+	for (NSUInteger guard = 0; guard < 20 && ![cursor atEnd]; guard++) {
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+		__block ORMQueryResult *page = nil;
+		__block NSError *error = nil;
+		[cursor nextPage:size completion:^(ORMQueryResult *result, NSError *failed) {
+			page = result;
+			error = failed;
+			dispatch_semaphore_signal(done);
+		}];
+		if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC))) != 0) {
+			*failure = @"no answer";
+			return pages;
+		}
+		if (page == nil) {
+			*failure = [error localizedDescription] ?: @"";
+			return pages;
+		}
+		NSMutableArray *rows = [NSMutableArray array];
+		for (NSArray *row in page.rows) {
+			NSMutableArray *values = [NSMutableArray array];
+			for (id value in row) {
+				[values addObject:ORMServedValue(value)];
+			}
+			[rows addObject:values];
+		}
+		[pages addObject:@{ @"columnTitles": page.columnTitles, @"rows": rows }];
+	}
+	return pages;
+}
+
+- (BOOL)recordScenarios:(NSDictionary *)list fixtures:(NSString *)fixtures
+{
+	NSURL *url = [NSURL fileURLWithPath:[fixtures stringByAppendingPathComponent:[list objectForKey:@"model"]]];
+	NSManagedObjectModel *model = [[NSManagedObjectModel alloc] initWithContentsOfURL:url];
+	ORMValidationOracle *population = [[ORMValidationOracle alloc] init];
+	[population objectsOf:list model:model];
+	NSError *error = nil;
+	if (model == nil || ![population.context save:&error]) {
+		fprintf(stderr, "Served.scenarios: %s\n", [[error description] UTF8String]);
+		return NO;
+	}
+	BOOL read = YES;
+	for (NSDictionary *scenario in [list objectForKey:@"scenarios"]) {
+		NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObject:[scenario objectForKey:@"name"] forKey:@"name"];
+		ORMQueryPlan *plan = [ORMQueryPlan planWithPropertyList:[scenario objectForKey:@"plan"] error:&error];
+		ORMQueryOData *odata = plan != nil ? [ORMQueryOData requestForPlan:plan model:model error:&error] : nil;
+		if (odata == nil) {
+			fprintf(stderr, "%s: %s\n", [[scenario objectForKey:@"name"] UTF8String], [[error localizedDescription] UTF8String]);
+			read = NO;
+			continue;
+		}
+		ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:population.context.persistentStoreCoordinator
+		                                                                     serviceRoot:ORMServiceRoot()];
+		if ([scenario objectForKey:@"servicePageSize"] != nil) {
+			service.maxPageSize = [[scenario objectForKey:@"servicePageSize"] unsignedIntegerValue];
+		}
+		ORMRecordingTransport *transport = [[ORMRecordingTransport alloc] init];
+		transport.service = service;
+		NSString *failure = nil;
+		NSArray *pages = [self pagesOf:[odata cursorWithTransport:transport serviceRoot:ORMServiceRoot()]
+		                          size:[[scenario objectForKey:@"pageSize"] unsignedIntegerValue]
+		                         error:&failure];
+		[entry setObject:[odata requestText] forKey:@"request"];
+		[entry setObject:pages forKey:@"pages"];
+		[entry setObject:transport.exchanges forKey:@"exchanges"];
+		if (failure != nil) {
+			[entry setObject:failure forKey:@"error"];
+		}
+		[_entries addObject:entry];
+	}
+	return read;
+}
+
+@end
+
 int
 main(int argc, const char *argv[])
 {
@@ -859,6 +1108,7 @@ main(int argc, const char *argv[])
 		NSFileManager *files = [NSFileManager defaultManager];
 		ORMPlanOracle *oracle = [[ORMPlanOracle alloc] init];
 		ORMTablesOracle *tables = [[ORMTablesOracle alloc] init];
+		ORMRequestOracle *requests = [[ORMRequestOracle alloc] init];
 		NSMutableArray *forms = [NSMutableArray array];
 		NSMutableArray *flows = [NSMutableArray array];
 		BOOL read = YES;
@@ -874,6 +1124,15 @@ main(int argc, const char *argv[])
 				return 1;
 			}
 			read = [oracle recordPlansIn:list file:file at:@[]] && read;
+			/* Plans beside their model, Model/Model.momd: their requests. */
+			NSString *folder = [file stringByDeletingLastPathComponent];
+			NSString *mom = [folder length] > 0
+				? [NSString stringWithFormat:@"%@/%@.momd/%@.mom", folder, folder, folder] : nil;
+			if (mom != nil && [files fileExistsAtPath:[fixtures stringByAppendingPathComponent:mom]]) {
+				NSManagedObjectModel *model = [[NSManagedObjectModel alloc]
+					initWithContentsOfURL:[NSURL fileURLWithPath:[fixtures stringByAppendingPathComponent:mom]]];
+				[requests recordPlansIn:list file:file at:@[] model:model];
+			}
 			if ([extension isEqualToString:@"ormform"]) {
 				NSError *error = nil;
 				ORMForm *form = [ORMForm formWithPropertyList:list error:&error];
@@ -908,7 +1167,13 @@ main(int argc, const char *argv[])
 		NSData *computingCases = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"Computing.cases"]];
 		NSArray *computed = [[[ORMComputingOracle alloc] init]
 			answersOf:[NSPropertyListSerialization propertyListWithData:computingCases options:0 format:NULL error:NULL]];
+		ORMServedOracle *served = [[ORMServedOracle alloc] init];
+		NSData *servedData = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"Served.scenarios"]];
+		read = [served recordScenarios:[NSPropertyListSerialization propertyListWithData:servedData options:0 format:NULL error:NULL]
+		                      fixtures:fixtures] && read;
 		if (!ORMWriteExpected(oracle.entries, fixtures, @"Plans.expected")
+		    || !ORMWriteExpected(requests.entries, fixtures, @"Requests.expected")
+		    || !ORMWriteExpected(served.entries, fixtures, @"Served.expected")
 		    || !ORMWriteExpected(computed, fixtures, @"Computing.expected")
 		    || !ORMWriteExpected(validation.entries, fixtures, @"Validation.expected")
 		    || !ORMWriteExpected(tables.entries, fixtures, @"Tables.expected")
@@ -916,8 +1181,9 @@ main(int argc, const char *argv[])
 		    || !ORMWriteExpected(flows, fixtures, @"Flows.expected")) {
 			return 1;
 		}
-		printf("%lu plans, %lu tables, %lu scenarios\n", (unsigned long)[oracle.entries count], (unsigned long)[tables.entries count],
-		       (unsigned long)[validation.entries count]);
+		printf("%lu plans, %lu tables, %lu scenarios, %lu requests, %lu served\n", (unsigned long)[oracle.entries count],
+		       (unsigned long)[tables.entries count], (unsigned long)[validation.entries count], (unsigned long)[requests.entries count],
+		       (unsigned long)[served.entries count]);
 		return read ? 0 : 1;
 	}
 }

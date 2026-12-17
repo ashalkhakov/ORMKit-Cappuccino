@@ -13,11 +13,21 @@ object is for, and what is not here yet.
   ORMKit's samples and the models of its form tests, put through
   `ormtool` (`Scripts/fixtures.sh`), with hand-made ones for what those do
   not reach (`Plans/Language.plans`, `Tables/Handmade.ormplans`,
-  `Forms/Handmade/Receive.ormform`, `Flows/Purchasing.ormflow`). Only those
+  `Forms/Handmade/Receive.ormform`, `Flows/Purchasing.ormflow`,
+  `Served.scenarios`). Only those
   are committed; the rest is made from the ORMKit release `ORMKit.pin`
   names, in CI on Linux (ORMKit's GNUstep build), on the Mac from a build
   of ORMKit. ORMKit answers the same on both, but for the cases marked
   `unsettled` (below).
+- **A service by replay.** ODataKit for Cappuccino has no service, so a
+  plan's reading over OData is tested on what ORMKit read: the oracle
+  serves `Served.scenarios`' population with ODataKit's `ODataService`,
+  reads each plan through ORMKit's cursor, and records every exchange (the
+  URL, the status, the body) and every page. The test's transport answers
+  those URLs with those bodies; a URL ORMKit did not ask is answered 404,
+  so the requests must match to the byte. The scenarios' plans are written
+  as ORMKit's planner writes them (a bag's group by its identifier, a
+  correlated join a definition).
 - **A property list holds no nil.** Where ORMKit answers nil, the oracle
   writes `(nil)`, and the test does too. A refusal of the form's own is
   said under `(form)`, not `""`: the fork's XML reader takes an empty key
@@ -105,6 +115,36 @@ object. A cursor, an evaluator and a page source are roles (ORMKit's
 protocols), said in `ORMCursor.j`'s comments; their completions are
 functions, what they do a method.
 
+**ORMQueryOData** (service provider). Knows a plan's requests to an OData
+service of a Core Data model: the filter, select, expand, order and
+compute, the joins made first, the page joins, the correlated joins read
+whole, the bags (aggregated by the service where it can, else their rows
+read), the grafts, the checks on the answers, and the notes of what OData
+cannot say. Does: lowers the plan (`-lower`, `-lower:`), says the requests
+(`-requestText`, `-queryText`, `-URLWithServiceRoot:error:`), narrows a
+join, a bag or a graft to a page's values, makes the cursor. Decides: what
+the filter says and what is checked on the answers; whether a join is read
+page by page; whether the service aggregates a bag. Collaborates with:
+ODataKit's expressions and builder, ORMODataRows, ORMQueryODataCursor.
+
+**ORMODataRows** (service provider). Knows what the plan needs of the
+service's answers (JSON). Decides: whether a condition holds of an
+answered object, its members and bindings (joins' and bags' answers by
+name). Does: a row of an answered object, its windows and aggregates.
+Collaborates with: ORMODataObject (an answered object of an entity),
+ORMWindow.
+
+**ORMQueryODataCursor** (coordinator). Knows the request, the transport
+and the service's root. Does: GETs (following next links), the joins made
+first, a page of objects after the last (the seek) or by offset, a join's,
+a bag's and a graft's reads for a page, a page join's semijoin; the tree
+of cursors (ORMODataScan, ORMODataSemiJoin, ORMBindJoinCursor,
+ORMFilterCursor) under an ORMPageReader, or a union's ORMUnionReader. An
+exchange's target is the cursor itself, the completion in its context.
+**ORMQueryODataJoin**, **ORMODataLevel**, **ORMODataGraft** (information
+holders): a join's request and how it is narrowed; a level's select and
+expand; a collection read once for each page's owners.
+
 Free functions are value arithmetic only: `ORMFormValues.j` reads and
 writes an element's text (`ORMFormValue`, `ORMFormText`,
 `ORMFormDecimalOf`…), `ORMQueryPlan.j` says and tests property list values
@@ -129,15 +169,16 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 | ORMWindow.m               | ORMWindow.j               |
 | ORMCursor.m               | ORMCursor.j; one thread, so no locks |
 | ORMQueryInterpreter.m     | ORMQueryInterpreter.j: ORMQueryResult only |
+| ORMQueryOData.m           | ORMQueryOData.j: answers are JSON objects, not dictionaries; identity maps are `Map`s |
 
 ## Not here yet
 
 - The interpreter: ORMQueryInterpreter, ORMQueryPlanChecker (plan rules
   are checked only by a checker given); running a query of the tables
   against the app's own context.
-- The sources: ORMForm+Store and ORMFormStore (the app's own context),
-  ORMForm+Service, ORMFormService and ORMQueryOData (over ODataKit for
-  Cappuccino).
+- The sources: ORMForm+Service and ORMFormService (over ODataKit for
+  Cappuccino). Not ORMForm+Store and ORMFormStore (the app's own context):
+  no app here keeps one.
 - ORMSaveHook and ORMJoinedObject.
 
 ## Bugs matched or worked around
