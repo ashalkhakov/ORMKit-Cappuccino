@@ -1,0 +1,870 @@
+/* Copyright (c) 2026 the ORMKit contributors. LGPL 2.1.
+ *
+ * The oracle: what ORMKit's own ORMRuntime answers of the fixtures, written
+ * where the Objective-J tests read it as what they must answer too. It
+ * links ORMRuntime only, as an app does.
+ *
+ *   Scripts/oracle.sh   (builds this against a NativeORM2 checkout's
+ *                        ORMRuntime.framework and runs it)
+ *
+ * Tests/Fixtures/Plans.expected: for every plan in the fixtures' tables and
+ * forms, where it is (the file, and the keys and indexes down to it), and
+ * what the plan read back answers: its text, its property list, its
+ * parameters, its trails from the object read (none where it has none), and
+ * whether it lists the object read and orders its rows.
+ *
+ * Tests/Fixtures/Tables.expected: for every set of tables (.ormplans), what
+ * it reads back as: its property list written again, each entity's rules
+ * (constraint, kind of check, whether it asks a plan, keys, note, remark,
+ * deontic), its derivations (with their plans' text), and its joined
+ * types' members by entity.
+ *
+ * Tests/Fixtures/Validation.expected: for each scenario of
+ * Tests/Fixtures/Validation.scenarios (objects made in a context over a
+ * fixture's model: entity, values, relationships, some deleted), what
+ * ORMValidator says of the objects it names (each violation, alethic and
+ * deontic, and what -validate:error: answers) and whether each check
+ * given holds of its object. With no plan checker, as the Objective-J
+ * runtime has none yet.
+ *
+ * Tests/Fixtures/FormValues.expected: for each case of
+ * Tests/Fixtures/FormValues.cases, what ORMFormValue makes of a text as an
+ * attribute's value ({ value } as a property list says it, { problem }, or
+ * neither for none), and what ORMFormText writes of a value. Both are
+ * ORMRuntime's own (ORMFormPrivate.h), not installed: declared here.
+ *
+ * Tests/Fixtures/Forms.expected: for every form (.ormform), what its
+ * contract answers (ORMFormOracle: its elements, inputs, choices and their
+ * plans for given values, references found by values, repeats, parts,
+ * groups; an instance given nothing and given its inputs; a row read as
+ * an instance; aggregates over rows; values read on their own; and where
+ * a refused save's errors are said), its repeats' and parts' the same.
+ */
+#import <Foundation/Foundation.h>
+#import <CoreData/CoreData.h>
+#import <ORMRuntime/ORMRuntime.h>
+
+NSString *ORMFormText(id value, NSString *schemaType, NSString *keyName);
+NSArray<NSString *> *ORMFormKeysOf(NSString *text);
+id ORMFormValue(NSString *text, NSAttributeDescription *attribute, NSString **problem);
+
+/* What the form's values are, both ways. */
+@interface ORMFormValuesOracle : NSObject
+- (NSDictionary *)answersOf:(NSDictionary *)cases;
+@end
+
+@implementation ORMFormValuesOracle
+
+/* A value as a property list says it: a decimal its text, a date its
+ * seconds since 1970, a UUID its text. */
+- (id)said:(id)value
+{
+	if ([value isKindOfClass:[NSDecimalNumber class]]) {
+		return [value stringValue];
+	}
+	if ([value isKindOfClass:[NSDate class]]) {
+		return @([value timeIntervalSince1970]);
+	}
+	if ([value isKindOfClass:[NSUUID class]]) {
+		return [value UUIDString];
+	}
+	return value;
+}
+
+- (NSAttributeType)typeNamed:(NSString *)name
+{
+	NSDictionary *types = @{ @"Integer 64": @(NSInteger64AttributeType), @"Decimal": @(NSDecimalAttributeType),
+		                     @"Double": @(NSDoubleAttributeType), @"Boolean": @(NSBooleanAttributeType),
+		                     @"UUID": @(NSUUIDAttributeType), @"Date": @(NSDateAttributeType),
+		                     @"String": @(NSStringAttributeType) };
+	return [[types objectForKey:name] unsignedIntegerValue];
+}
+
+/* A case's value as a value of its kind. */
+- (id)valueOf:(NSDictionary *)given
+{
+	NSString *kind = [given objectForKey:@"kind"];
+	id value = [given objectForKey:@"value"];
+	if ([kind isEqualToString:@"decimal"]) {
+		return [NSDecimalNumber decimalNumberWithString:value locale:@{ NSLocaleDecimalSeparator: @"." }];
+	}
+	if ([kind isEqualToString:@"bool"]) {
+		return @([value boolValue]);
+	}
+	if ([kind isEqualToString:@"double"]) {
+		return @([value doubleValue]);
+	}
+	if ([kind isEqualToString:@"integer"]) {
+		return @([value longLongValue]);
+	}
+	if ([kind isEqualToString:@"uuid"]) {
+		return [[NSUUID alloc] initWithUUIDString:value];
+	}
+	if ([kind isEqualToString:@"null"]) {
+		return [NSNull null];
+	}
+	return value;
+}
+
+- (NSDictionary *)answersOf:(NSDictionary *)cases
+{
+	NSMutableArray *values = [NSMutableArray array];
+	for (NSDictionary *each in [cases objectForKey:@"values"]) {
+		NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+		attribute.attributeType = [self typeNamed:[each objectForKey:@"type"]];
+		NSString *problem = nil;
+		id value = ORMFormValue([each objectForKey:@"text"], attribute, &problem);
+		NSMutableDictionary *answer = [NSMutableDictionary dictionary];
+		if (value != nil) {
+			[answer setObject:[self said:value] forKey:@"value"];
+		}
+		if (problem != nil) {
+			[answer setObject:problem forKey:@"problem"];
+		}
+		[values addObject:answer];
+	}
+	NSMutableArray *texts = [NSMutableArray array];
+	for (NSDictionary *each in [cases objectForKey:@"texts"]) {
+		[texts addObject:ORMFormText([self valueOf:each], [each objectForKey:@"type"], nil)];
+	}
+	return @{ @"values": values, @"texts": texts };
+}
+
+@end
+
+@interface ORMForm (ORMFormPrivate)
+- (NSString *)sourceElement;
+- (NSString *)sourceGroup;
+- (ORMFormElement *)subtypeElement;
+- (BOOL)noneIdentifying:(NSString *)name in:(NSDictionary *)values;
+@end
+
+/* What a form's contract answers, made of the form alone: the same values,
+ * rows and errors are made of it in Tests/ORMFormTest.j. A property list
+ * holds no nil: "(nil)" says none. */
+@interface ORMFormOracle : NSObject
+- (NSDictionary *)answersOf:(ORMForm *)form;
+@end
+
+@implementation ORMFormOracle
+
+- (id)orNull:(id)value
+{
+	return value ?: @"(nil)";
+}
+
+- (NSString *)textOf:(ORMQueryPlan *)plan error:(NSError *)error
+{
+	return plan != nil ? [plan text] : [@"error: " stringByAppendingString:[error localizedDescription] ?: @"none"];
+}
+
+- (NSDictionary *)elementOf:(ORMFormElement *)element
+{
+	NSMutableArray *labels = [NSMutableArray array];
+	for (NSString *item in element.items ?: @[]) {
+		[labels addObject:[element labelOfItem:item]];
+	}
+	return @{ @"name": element.name, @"kind": element.kind, @"schemaType": element.schemaType,
+		      @"column": element.column == NSNotFound ? @(-1) : @(element.column),
+		      @"part": element.part == NSNotFound ? @(-1) : @(element.part),
+		      @"entityName": [self orNull:element.entityName], @"keyName": [self orNull:element.keyName],
+		      @"written": @(element.written), @"many": @(element.many), @"role": element.role, @"given": @(element.given),
+		      @"label": element.label, @"hint": [self orNull:element.hint], @"required": @(element.required),
+		      @"items": [self orNull:element.items], @"itemLabels": [self orNull:element.itemLabels], @"labelsOfItems": labels,
+		      @"labelOfNone": [self orNull:[element labelOfItem:@"none-such"]], @"path": [self orNull:element.path],
+		      @"group": [self orNull:element.group], @"subtype": [self orNull:element.subtype],
+		      @"identifies": [self orNull:element.identifies], @"aggregate": [self orNull:element.aggregate],
+		      @"read": element.read != nil ? [element.read text] : @"(nil)", @"readColumn": @(element.readColumn) };
+}
+
+/* Every element given a value: "7". */
+- (NSDictionary *)sevensOf:(ORMForm *)form
+{
+	NSMutableDictionary *values = [NSMutableDictionary dictionary];
+	for (ORMFormElement *element in form.elements) {
+		[values setObject:@"7" forKey:element.name];
+	}
+	return values;
+}
+
+/* A row of the read: each element's column a value of its type, a part's
+ * column parts. */
+- (NSArray *)rowOf:(ORMForm *)form
+{
+	NSInteger last = -1;
+	for (ORMFormElement *element in form.elements) {
+		last = element.column != NSNotFound ? MAX(last, (NSInteger)element.column) : last;
+	}
+	NSMutableArray *row = [NSMutableArray array];
+	for (NSInteger column = 0; column <= last; column++) {
+		id value = [NSString stringWithFormat:@"text %ld", (long)column];
+		for (ORMFormElement *element in form.elements) {
+			if ((NSInteger)element.column != column) {
+				continue;
+			}
+			if (element.part != NSNotFound) {
+				value = @[ @"part 0", @"part 1", @"part 2" ];
+			} else if ([element.schemaType isEqualToString:@"xsd:integer"]) {
+				value = @(column + 40);
+			} else if ([element.schemaType isEqualToString:@"xsd:decimal"]) {
+				value = @(column + 0.5);
+			} else if ([element.schemaType isEqualToString:@"xsd:boolean"]) {
+				value = @(column % 2 == 0);
+			} else if ([element.schemaType hasPrefix:@"xsd:date"]) {
+				value = [NSDate dateWithTimeIntervalSince1970:1794299415 + column];
+			}
+		}
+		[row addObject:value];
+	}
+	return row;
+}
+
+/* The instance given nothing, each repeat three rows: each element of a
+ * row "1.5", "2" and "abc" in turn. */
+- (NSDictionary *)rowsInstanceOf:(ORMForm *)form
+{
+	NSMutableDictionary *instance = [[form instanceGiven:@{}] mutableCopy];
+	for (NSString *name in [form repeatNames]) {
+		NSMutableArray *rows = [NSMutableArray array];
+		for (NSString *text in @[ @"1.5", @"2", @"abc" ]) {
+			NSMutableDictionary *row = [NSMutableDictionary dictionary];
+			for (ORMFormElement *element in [form repeatNamed:name].elements) {
+				[row setObject:text forKey:element.name];
+			}
+			[rows addObject:row];
+		}
+		[instance setObject:rows forKey:name];
+	}
+	return instance;
+}
+
+/* Rows of each element read on its own: two, of three columns. */
+- (NSDictionary *)ownRowsOf:(ORMForm *)form
+{
+	NSMutableDictionary *rows = [NSMutableDictionary dictionary];
+	for (ORMFormElement *element in form.elements) {
+		if (element.read != nil) {
+			[rows setObject:@[ @[ @"b", @"k2", @12 ], @[ @"a", @"k1", @"k1" ] ] forKey:element.name];
+		}
+	}
+	return rows;
+}
+
+/* Errors of a refused save, made of the form's elements: a rule over its
+ * first two elements; one of its messages' rules at its key; a value
+ * missing of its first element entered; one of its first given. */
+- (NSArray *)errorsOf:(ORMForm *)form
+{
+	NSArray *elements = form.elements;
+	NSMutableArray *errors = [NSMutableArray array];
+	NSArray *keys = [elements count] > 1 ? @[ [elements[0] name], [elements[1] name] ] : @[];
+	[errors addObject:[NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectValidationError
+	                                  userInfo:@{ NSLocalizedDescriptionKey: @"Rule one.", @"ORMConstraint": @"C1",
+	                                              @"ORMKeys": keys }]];
+	NSString *rule = [[form.messages allKeys] sortedArrayUsingSelector:@selector(compare:)].firstObject ?: @"C2";
+	[errors addObject:[NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectValidationError
+	                                  userInfo:@{ NSLocalizedDescriptionKey: @"Rule two.", @"ORMConstraint": rule,
+	                                              @"ORMKeys": @[], NSValidationKeyErrorKey: form.keyElement ?: @"" }]];
+	for (ORMFormElement *element in elements) {
+		if ([element.role isEqualToString:@"entered"]) {
+			[errors addObject:[NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationMissingMandatoryPropertyError
+			                                  userInfo:@{ NSLocalizedDescriptionKey: @"It is missing.",
+			                                              NSValidationKeyErrorKey: element.name }]];
+			break;
+		}
+	}
+	for (ORMFormElement *element in elements) {
+		if ([element.role isEqualToString:@"given"]) {
+			[errors addObject:[NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectValidationError
+			                                  userInfo:@{ NSLocalizedDescriptionKey: @"Rule four.", NSValidationKeyErrorKey: element.name }]];
+			break;
+		}
+	}
+	return errors;
+}
+
+/* What a refused save's errors say by element; a property list read back
+ * by Cappuccino's reader takes an empty key for false: the form's own are
+ * under "(form)". */
+- (NSDictionary *)errorsSaidOf:(NSDictionary *)errors
+{
+	NSMutableDictionary *said = [errors mutableCopy];
+	if ([said objectForKey:@""] != nil) {
+		[said setObject:[said objectForKey:@""] forKey:@"(form)"];
+		[said removeObjectForKey:@""];
+	}
+	return said;
+}
+
+- (NSDictionary *)answersOf:(ORMForm *)form
+{
+	NSMutableDictionary *answers = [NSMutableDictionary dictionary];
+	NSMutableArray *elements = [NSMutableArray array];
+	for (ORMFormElement *element in form.elements) {
+		[elements addObject:[self elementOf:element]];
+	}
+	[answers setObject:elements forKey:@"elements"];
+	[answers setObject:[self orNull:form.name] forKey:@"name"];
+	[answers setObject:form.entityName forKey:@"entityName"];
+	[answers setObject:[self orNull:form.keyElement] forKey:@"keyElement"];
+	[answers setObject:form.readPlan != nil ? [form.readPlan text] : @"(nil)" forKey:@"readPlan"];
+	[answers setObject:[form inputNames] forKey:@"inputNames"];
+	NSDictionary *sevens = [self sevensOf:form];
+	NSMutableDictionary *choices = [NSMutableDictionary dictionary];
+	for (NSString *name in [form choiceNames]) {
+		NSError *none = nil, *given = nil;
+		ORMQueryPlan *all = [form choicesPlanNamed:name values:@{} error:&none];
+		ORMQueryPlan *by = [form choicesPlanNamed:name values:sevens error:&given];
+		[choices setObject:@{ @"dependsOn": [form elementsChoicesDependOn:name], @"none": [self textOf:all error:none],
+		                      @"given": [self textOf:by error:given] } forKey:name];
+	}
+	[answers setObject:[form choiceNames] forKey:@"choiceNames"];
+	[answers setObject:choices forKey:@"choices"];
+	NSError *noChoices = nil;
+	[answers setObject:[self textOf:[form choicesPlanNamed:@"none-such" values:@{} error:&noChoices] error:noChoices]
+	            forKey:@"noChoices"];
+	NSMutableDictionary *identified = [NSMutableDictionary dictionary];
+	for (NSString *name in [form identifiedNames]) {
+		NSError *error = nil;
+		ORMQueryPlan *plan = [form identifyPlanNamed:name values:sevens error:&error];
+		[identified setObject:@{ @"elements": [form elementsIdentifying:name], @"plan": [self textOf:plan error:error],
+		                         @"unfound": [form unfoundMessageNamed:name],
+		                         @"noneOfNothing": @([form noneIdentifying:name in:@{}]),
+		                         @"noneOfSevens": @([form noneIdentifying:name in:sevens]) } forKey:name];
+	}
+	[answers setObject:[form identifiedNames] forKey:@"identifiedNames"];
+	[answers setObject:identified forKey:@"identified"];
+	NSError *noIdentify = nil;
+	[answers setObject:[self textOf:[form identifyPlanNamed:@"none-such" values:@{} error:&noIdentify] error:noIdentify]
+	            forKey:@"noIdentify"];
+	NSMutableDictionary *repeats = [NSMutableDictionary dictionary];
+	for (NSString *name in [form repeatNames]) {
+		[repeats setObject:@{ @"from": [self orNull:[form repeatFrom:name]], @"form": [self answersOf:[form repeatNamed:name]] }
+		            forKey:name];
+	}
+	[answers setObject:[form repeatNames] forKey:@"repeatNames"];
+	[answers setObject:repeats forKey:@"repeats"];
+	NSMutableArray *parts = [NSMutableArray array];
+	for (ORMForm *part in form.parts) {
+		[parts addObject:[self answersOf:part]];
+	}
+	[answers setObject:parts forKey:@"parts"];
+	[answers setObject:[form groups] forKey:@"groups"];
+	[answers setObject:[self orNull:form.action] forKey:@"action"];
+	[answers setObject:[self orNull:form.messages] forKey:@"messages"];
+	[answers setObject:form.checkedWhereSubmitted forKey:@"checkedWhereSubmitted"];
+	[answers setObject:[self orNull:form.linkElement] forKey:@"linkElement"];
+	[answers setObject:@(form.isList) forKey:@"isList"];
+	[answers setObject:[self orNull:form.subtype] forKey:@"subtype"];
+	[answers setObject:[self orNull:[form sourceElement]] forKey:@"sourceElement"];
+	[answers setObject:[self orNull:[form sourceGroup]] forKey:@"sourceGroup"];
+	[answers setObject:[self orNull:[form subtypeElement].name] forKey:@"subtypeElement"];
+	[answers setObject:[form instanceGiven:@{}] forKey:@"instanceGivenNothing"];
+	NSMutableDictionary *inputs = [NSMutableDictionary dictionary];
+	for (NSString *name in [form inputNames]) {
+		[inputs setObject:[@"given " stringByAppendingString:name] forKey:name];
+	}
+	[answers setObject:[form instanceGiven:inputs] forKey:@"instanceGivenInputs"];
+	NSArray *row = [self rowOf:form];
+	[answers setObject:row forKey:@"row"];
+	[answers setObject:[form instanceOfRow:row] forKey:@"instanceOfRow"];
+	[answers setObject:[form instanceWithAggregates:[self rowsInstanceOf:form]] forKey:@"aggregated"];
+	[answers setObject:[form instance:@{ @"untouched": @"yes" } withOwnReads:[self ownRowsOf:form]] forKey:@"ownReads"];
+	NSArray *errors = [self errorsOf:form];
+	NSMutableArray *each = [NSMutableArray array];
+	for (NSError *error in errors) {
+		[each addObject:[self errorsSaidOf:[form elementErrorsOf:error]]];
+	}
+	NSError *all = [NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationMultipleErrorsError
+	                               userInfo:@{ NSDetailedErrorsKey: errors, @"NSDetailedErrors": errors }];
+	[answers setObject:each forKey:@"errorsEach"];
+	[answers setObject:[self errorsSaidOf:[form elementErrorsOf:all]] forKey:@"errorsAll"];
+	[answers setObject:[self errorsSaidOf:[form elementErrorsOf:nil]] forKey:@"errorsNone"];
+	return answers;
+}
+
+@end
+
+@interface ORMFlowWay (ORMFlowOracle)
+@property (nonatomic, readonly, copy) NSString *from;
+@end
+
+/* Tests/Fixtures/Flows.expected: each flow (.ormflow) walked from each
+ * entry, its first way each of those there are, then the way of the step's
+ * number among those there are, up to eight: each way taken, the step it
+ * comes to and what is open. The same walks are made in
+ * Tests/ORMFlowSessionTest.j. */
+@interface ORMFlowOracle : NSObject
+- (NSDictionary *)answersOf:(id)list;
+@end
+
+@implementation ORMFlowOracle
+
+- (id)orNil:(id)value
+{
+	return value ?: @"(nil)";
+}
+
+- (id)stepOf:(ORMFlowStep *)step
+{
+	if (step == nil) {
+		return @"(nil)";
+	}
+	return @{ @"screen": [self orNil:step.screen], @"name": [self orNil:step.name], @"formName": [self orNil:step.formName],
+		      @"listName": [self orNil:step.listName], @"given": step.given, @"key": [self orNil:step.key],
+		      @"overlay": @(step.overlay), @"returned": step.returned };
+}
+
+- (id)wayOf:(ORMFlowWay *)way
+{
+	if (way == nil) {
+		return @"(nil)";
+	}
+	return @{ @"from": [self orNil:way.from], @"on": [self orNil:way.on], @"control": [self orNil:way.control],
+		      @"kind": [self orNil:way.kind], @"to": [self orNil:way.to] };
+}
+
+/* Where it is: the step, those open, the ways on and which each action
+ * finds. */
+- (NSDictionary *)whereOf:(ORMFlowSession *)flow
+{
+	NSMutableArray *ways = [NSMutableArray array];
+	NSMutableArray *found = [NSMutableArray array];
+	for (ORMFlowWay *way in [flow ways]) {
+		[ways addObject:[self wayOf:way]];
+		[found addObject:@[ [self wayOf:[flow wayOn:way.on control:nil]], [self wayOf:[flow wayOn:way.on control:way.control ?: @"other"]] ]];
+	}
+	NSMutableArray *steps = [NSMutableArray array];
+	for (ORMFlowStep *step in flow.steps) {
+		[steps addObject:step.screen ?: @"(nil)"];
+	}
+	return @{ @"step": [self stepOf:flow.step], @"steps": steps, @"ended": @(flow.ended), @"ways": ways, @"found": found,
+		      @"none": [self wayOf:[flow wayOn:@"None" control:nil]] };
+}
+
+- (NSDictionary *)valuesAt:(NSInteger)n
+{
+	return @{ @"supplierName": [NSString stringWithFormat:@"S-%ld", (long)n], @"date": @(n), @"filter": [NSString stringWithFormat:@"f-%ld", (long)n],
+		      @"order": [NSString stringWithFormat:@"o-%ld", (long)n], @"none": [NSNull null] };
+}
+
+- (NSArray *)walkOf:(ORMFlowSession *)flow from:(NSString *)entry first:(NSUInteger)first
+{
+	NSMutableArray *walk = [NSMutableArray array];
+	NSError *error = nil;
+	ORMFlowStep *begun = [flow beginAt:entry key:[@"k-" stringByAppendingString:entry] given:@{ @"g": @"given" } error:&error];
+	if (begun == nil) {
+		return @[ @{ @"error": [error localizedDescription] } ];
+	}
+	[walk addObject:[self whereOf:flow]];
+	for (NSUInteger n = 0; n < 9 && !flow.ended; n++) {
+		NSArray *ways = [flow ways];
+		if ([ways count] == 0) {
+			break;
+		}
+		ORMFlowWay *way = ways[(n == 0 ? first : n) % [ways count]];
+		ORMFlowStep *step = [flow take:way row:[NSString stringWithFormat:@"row-%lu", (unsigned long)n]
+		                        result:[NSString stringWithFormat:@"result-%lu", (unsigned long)n] values:[self valuesAt:n]];
+		NSMutableDictionary *at = [[self whereOf:flow] mutableCopy];
+		[at setObject:[self wayOf:way] forKey:@"taken"];
+		[at setObject:[self stepOf:step] forKey:@"came"];
+		[walk addObject:at];
+	}
+	return walk;
+}
+
+- (NSDictionary *)answersOf:(id)list
+{
+	NSError *error = nil;
+	ORMFlowSession *flow = [[ORMFlowSession alloc] initWithPropertyList:list error:&error];
+	if (flow == nil) {
+		return @{ @"error": [error localizedDescription] };
+	}
+	NSMutableDictionary *answers = [NSMutableDictionary dictionary];
+	[answers setObject:[self orNil:flow.name] forKey:@"name"];
+	[answers setObject:flow.entryNames forKey:@"entryNames"];
+	[answers setObject:@(flow.ended) forKey:@"endedUnbegun"];
+	NSError *missing = nil;
+	[answers setObject:[self stepOf:[flow beginAt:@"none-such" key:nil error:&missing]] forKey:@"noneSuch"];
+	[answers setObject:[missing localizedDescription] ?: @"(nil)" forKey:@"noneSuchError"];
+	[flow beginAt:nil key:nil error:NULL];
+	[answers setObject:[self whereOf:flow] forKey:@"first"];
+	NSMutableArray *walks = [NSMutableArray array];
+	for (NSString *entry in flow.entryNames) {
+		[flow beginAt:entry key:nil error:NULL];
+		NSUInteger count = MAX((NSUInteger)1, [[flow ways] count]);
+		for (NSUInteger first = 0; first < count; first++) {
+			[walks addObject:@{ @"entry": entry, @"first": @(first), @"walk": [self walkOf:flow from:entry first:first] }];
+		}
+	}
+	[answers setObject:walks forKey:@"walks"];
+	return answers;
+}
+
+@end
+
+/* Finds the plans in a property list and records what each answers. */
+@interface ORMPlanOracle : NSObject
+@property (nonatomic, readonly) NSMutableArray *entries;
+- (BOOL)recordPlansIn:(id)list file:(NSString *)file at:(NSArray *)path;
+@end
+
+@implementation ORMPlanOracle
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_entries = [NSMutableArray array];
+	}
+	return self;
+}
+
+/* A plan is a dictionary with columns, reading an entity or a union. */
+- (BOOL)isPlan:(id)list
+{
+	return [list isKindOfClass:[NSDictionary class]] && [list objectForKey:@"columns"] != nil
+		&& ([list objectForKey:@"entity"] != nil || [list objectForKey:@"variants"] != nil);
+}
+
+- (NSDictionary *)entryOf:(ORMQueryPlan *)plan file:(NSString *)file at:(NSArray *)path
+{
+	NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+	[entry setObject:file forKey:@"file"];
+	[entry setObject:path forKey:@"at"];
+	[entry setObject:[plan text] forKey:@"text"];
+	[entry setObject:[plan propertyList] forKey:@"propertyList"];
+	[entry setObject:[plan parameterNames] forKey:@"parameterNames"];
+	NSArray *trails = [plan trailsFromRead];
+	if (trails != nil) {
+		[entry setObject:trails forKey:@"trailsFromRead"];
+	}
+	[entry setObject:@([plan listsTheObjectRead]) forKey:@"listsTheObjectRead"];
+	[entry setObject:@([plan ordersItsRows]) forKey:@"ordersItsRows"];
+	return entry;
+}
+
+- (BOOL)recordPlansIn:(id)list file:(NSString *)file at:(NSArray *)path
+{
+	if ([self isPlan:list]) {
+		NSError *error = nil;
+		ORMQueryPlan *plan = [ORMQueryPlan planWithPropertyList:list error:&error];
+		if (plan == nil) {
+			fprintf(stderr, "%s %s: %s\n", [file UTF8String], [[path componentsJoinedByString:@"/"] UTF8String],
+			        [[error localizedDescription] UTF8String]);
+			return NO;
+		}
+		[_entries addObject:[self entryOf:plan file:file at:path]];
+	}
+	BOOL read = YES;
+	if ([list isKindOfClass:[NSDictionary class]]) {
+		for (NSString *key in [[list allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			read = [self recordPlansIn:[list objectForKey:key] file:file at:[path arrayByAddingObject:key]] && read;
+		}
+	} else if ([list isKindOfClass:[NSArray class]]) {
+		for (NSUInteger i = 0; i < [list count]; i++) {
+			read = [self recordPlansIn:[list objectAtIndex:i] file:file at:[path arrayByAddingObject:@(i)]] && read;
+		}
+	}
+	return read;
+}
+
+@end
+
+/* Records what tables read back as. */
+@interface ORMTablesOracle : NSObject
+@property (nonatomic, readonly) NSMutableArray *entries;
+- (BOOL)recordTables:(id)list file:(NSString *)file;
+@end
+
+@implementation ORMTablesOracle
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_entries = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (NSDictionary *)rulesOf:(ORMTables *)tables
+{
+	NSMutableDictionary *rules = [NSMutableDictionary dictionary];
+	for (NSString *entity in tables.rules) {
+		NSMutableArray *each = [NSMutableArray array];
+		for (ORMRule *rule in [tables.rules objectForKey:entity]) {
+			NSMutableDictionary *said = [NSMutableDictionary dictionaryWithDictionary:@{
+				@"constraint": rule.constraint ?: @"", @"kind": rule.check.kind, @"asksAPlan": @([rule.check asksAPlan]),
+				@"keys": rule.keys, @"deontic": @(rule.deontic) }];
+			if (rule.note != nil) {
+				[said setObject:rule.note forKey:@"note"];
+			}
+			if (rule.remark != nil) {
+				[said setObject:rule.remark forKey:@"remark"];
+			}
+			[each addObject:said];
+		}
+		[rules setObject:each forKey:entity];
+	}
+	return rules;
+}
+
+- (NSArray *)derivationsOf:(ORMTables *)tables
+{
+	NSMutableArray *derivations = [NSMutableArray array];
+	for (ORMStoredDerivation *derivation in tables.derivations) {
+		[derivations addObject:@{ @"text": derivation.text ?: @"", @"root": derivation.root, @"target": derivation.target,
+		                          @"targets": derivation.targets, @"kind": derivation.kind, @"partial": @(derivation.partial),
+		                          @"backs": derivation.backs, @"plan": [derivation.plan text] }];
+	}
+	return derivations;
+}
+
+- (NSDictionary *)joinedOf:(ORMTables *)tables
+{
+	NSMutableDictionary *joined = [NSMutableDictionary dictionary];
+	for (NSString *name in tables.joined) {
+		ORMJoinedType *type = [tables.joined objectForKey:name];
+		NSMutableDictionary *members = [NSMutableDictionary dictionary];
+		for (NSDictionary *member in type.members) {
+			NSString *entity = [member objectForKey:@"entity"];
+			[members setObject:[type member:entity] forKey:entity];
+		}
+		[joined setObject:@{ @"hub": type.hub, @"members": members } forKey:name];
+	}
+	return joined;
+}
+
+- (BOOL)recordTables:(id)list file:(NSString *)file
+{
+	NSError *error = nil;
+	ORMTables *tables = [ORMTables tablesWithPropertyList:list error:&error];
+	if (tables == nil) {
+		fprintf(stderr, "%s: %s\n", [file UTF8String], [[error localizedDescription] UTF8String]);
+		return NO;
+	}
+	[_entries addObject:@{ @"file": file, @"propertyList": [tables propertyList], @"rules": [self rulesOf:tables],
+	                       @"derivations": [self derivationsOf:tables], @"joined": [self joinedOf:tables] }];
+	return YES;
+}
+
+@end
+
+/* Runs the validation scenarios and records what the validator says. */
+@interface ORMValidationOracle : NSObject
+@property (nonatomic, readonly) NSMutableArray *entries;
+/* The scenario's: its objects hold their values while it lives. */
+@property (nonatomic, strong) NSManagedObjectContext *context;
+- (BOOL)recordScenario:(NSDictionary *)scenario fixtures:(NSString *)fixtures;
+@end
+
+@implementation ORMValidationOracle
+
+- (instancetype)init
+{
+	if ((self = [super init]) != nil) {
+		_entries = [NSMutableArray array];
+	}
+	return self;
+}
+
+/* A scenario's value as the attribute holds it: { decimal = text; } a
+ * decimal. */
+- (id)valueOf:(id)given
+{
+	if ([given isKindOfClass:[NSDictionary class]] && [given objectForKey:@"decimal"] != nil) {
+		return [NSDecimalNumber decimalNumberWithString:[given objectForKey:@"decimal"]
+		                                         locale:[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"]];
+	}
+	return given;
+}
+
+/* The scenario's objects in a new context, by their ids. */
+- (NSDictionary *)objectsOf:(NSDictionary *)scenario model:(NSManagedObjectModel *)model
+{
+	NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+	[coordinator addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:NULL];
+	NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+	context.persistentStoreCoordinator = coordinator;
+	self.context = context;
+	NSMutableDictionary *objects = [NSMutableDictionary dictionary];
+	for (NSDictionary *item in [scenario objectForKey:@"objects"]) {
+		NSManagedObject *object = [NSEntityDescription insertNewObjectForEntityForName:[item objectForKey:@"entity"]
+		                                                        inManagedObjectContext:context];
+		NSDictionary *values = [item objectForKey:@"values"];
+		for (NSString *key in values) {
+			[object setValue:[self valueOf:[values objectForKey:key]] forKey:key];
+		}
+		[objects setObject:object forKey:[item objectForKey:@"id"]];
+	}
+	for (NSDictionary *item in [scenario objectForKey:@"objects"]) {
+		NSManagedObject *object = [objects objectForKey:[item objectForKey:@"id"]];
+		NSDictionary *refs = [item objectForKey:@"refs"];
+		for (NSString *key in [[refs allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			id ref = [refs objectForKey:key];
+			if ([ref isKindOfClass:[NSArray class]]) {
+				for (NSString *each in ref) {
+					[[object mutableSetValueForKey:key] addObject:[objects objectForKey:each]];
+				}
+			} else {
+				[object setValue:[objects objectForKey:ref] forKey:key];
+			}
+		}
+	}
+	for (NSDictionary *item in [scenario objectForKey:@"objects"]) {
+		if ([[item objectForKey:@"deleted"] boolValue]) {
+			[context deleteObject:[objects objectForKey:[item objectForKey:@"id"]]];
+		}
+	}
+	return objects;
+}
+
+- (NSDictionary *)said:(NSError *)violation of:(NSManagedObject *)object
+{
+	NSDictionary *info = [violation userInfo];
+	NSMutableDictionary *said = [NSMutableDictionary dictionaryWithDictionary:@{
+		@"code": @([violation code]), @"description": [violation localizedDescription],
+		@"constraint": [info objectForKey:@"ORMConstraint"], @"keys": [info objectForKey:@"ORMKeys"],
+		@"verbalization": [info objectForKey:@"ORMVerbalization"],
+		@"ofTheObject": @((BOOL)([info objectForKey:NSValidationObjectErrorKey] == object)) }];
+	if ([info objectForKey:NSValidationKeyErrorKey] != nil) {
+		[said setObject:[info objectForKey:NSValidationKeyErrorKey] forKey:@"key"];
+	}
+	return said;
+}
+
+- (BOOL)recordScenario:(NSDictionary *)scenario fixtures:(NSString *)fixtures
+{
+	NSURL *url = [NSURL fileURLWithPath:[fixtures stringByAppendingPathComponent:[scenario objectForKey:@"model"]]];
+	NSManagedObjectModel *model = [[NSManagedObjectModel alloc] initWithContentsOfURL:url];
+	NSData *data = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:[scenario objectForKey:@"tables"]]];
+	id list = data != nil ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+	ORMTables *tables = list != nil ? [ORMTables tablesWithPropertyList:list error:NULL] : nil;
+	if (model == nil || tables == nil) {
+		fprintf(stderr, "%s: no model or tables\n", [[scenario objectForKey:@"name"] UTF8String]);
+		return NO;
+	}
+	NSDictionary *objects = [self objectsOf:scenario model:model];
+	ORMValidator *validator = [[ORMValidator alloc] initWithTables:tables];
+	validator.planChecker = nil;
+	NSMutableArray *validated = [NSMutableArray array];
+	for (NSString *name in [scenario objectForKey:@"validate"]) {
+		NSManagedObject *object = [objects objectForKey:name];
+		NSMutableArray *alethic = [NSMutableArray array];
+		for (NSError *violation in [validator violationsOf:object deontic:NO]) {
+			[alethic addObject:[self said:violation of:object]];
+		}
+		NSMutableArray *deontic = [NSMutableArray array];
+		for (NSError *violation in [validator violationsOf:object deontic:YES]) {
+			[deontic addObject:[self said:violation of:object]];
+		}
+		NSError *error = nil;
+		BOOL valid = [validator validate:object error:&error];
+		NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithDictionary:@{
+			@"id": name, @"alethic": alethic, @"deontic": deontic, @"valid": @(valid) }];
+		if (!valid) {
+			[entry setObject:@([error code]) forKey:@"code"];
+			[entry setObject:[error localizedDescription] forKey:@"description"];
+		}
+		[validated addObject:entry];
+	}
+	NSMutableArray *checks = [NSMutableArray array];
+	for (NSArray *each in [scenario objectForKey:@"checks"]) {
+		NSError *error = nil;
+		ORMRuleCheck *check = [ORMRuleCheck checkWithPropertyList:[each lastObject] error:&error];
+		if (check == nil) {
+			fprintf(stderr, "%s: %s\n", [[scenario objectForKey:@"name"] UTF8String], [[error localizedDescription] UTF8String]);
+			return NO;
+		}
+		[checks addObject:@([validator check:check holdsOf:[objects objectForKey:[each firstObject]]])];
+	}
+	[_entries addObject:@{ @"name": [scenario objectForKey:@"name"], @"validated": validated, @"checks": checks }];
+	return YES;
+}
+
+@end
+
+/* The entries as an XML property list in the fixtures. */
+static BOOL
+ORMWriteExpected(NSArray *entries, NSString *fixtures, NSString *name)
+{
+	NSError *error = nil;
+	NSData *written = [NSPropertyListSerialization dataWithPropertyList:entries format:NSPropertyListXMLFormat_v1_0 options:0
+	                                                              error:&error];
+	NSString *out = [fixtures stringByAppendingPathComponent:name];
+	if (written == nil || ![written writeToFile:out atomically:YES]) {
+		fprintf(stderr, "%s: %s\n", [out UTF8String], [[error localizedDescription] UTF8String]);
+		return NO;
+	}
+	return YES;
+}
+
+int
+main(int argc, const char *argv[])
+{
+	@autoreleasepool {
+		if (argc != 2) {
+			fprintf(stderr, "usage: oracle <Tests/Fixtures>\n");
+			return 2;
+		}
+		NSString *fixtures = [NSString stringWithUTF8String:argv[1]];
+		NSFileManager *files = [NSFileManager defaultManager];
+		ORMPlanOracle *oracle = [[ORMPlanOracle alloc] init];
+		ORMTablesOracle *tables = [[ORMTablesOracle alloc] init];
+		NSMutableArray *forms = [NSMutableArray array];
+		NSMutableArray *flows = [NSMutableArray array];
+		BOOL read = YES;
+		for (NSString *file in [[files subpathsAtPath:fixtures] sortedArrayUsingSelector:@selector(compare:)]) {
+			NSString *extension = [file pathExtension];
+			if (![@[ @"ormplans", @"ormform", @"ormflow", @"plans" ] containsObject:extension]) {
+				continue;
+			}
+			NSData *data = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:file]];
+			id list = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+			if (list == nil) {
+				fprintf(stderr, "%s: not a property list\n", [file UTF8String]);
+				return 1;
+			}
+			read = [oracle recordPlansIn:list file:file at:@[]] && read;
+			if ([extension isEqualToString:@"ormform"]) {
+				NSError *error = nil;
+				ORMForm *form = [ORMForm formWithPropertyList:list error:&error];
+				if (form == nil) {
+					fprintf(stderr, "%s: %s\n", [file UTF8String], [[error localizedDescription] UTF8String]);
+					read = NO;
+				} else {
+					[forms addObject:@{ @"file": file, @"answers": [[[ORMFormOracle alloc] init] answersOf:form] }];
+				}
+			}
+			if ([extension isEqualToString:@"ormflow"]) {
+				[flows addObject:@{ @"file": file, @"answers": [[[ORMFlowOracle alloc] init] answersOf:list] }];
+			}
+			if ([extension isEqualToString:@"ormplans"]) {
+				read = [tables recordTables:list file:file] && read;
+			}
+		}
+		ORMValidationOracle *validation = [[ORMValidationOracle alloc] init];
+		NSData *scenarios = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"Validation.scenarios"]];
+		for (NSDictionary *scenario in [NSPropertyListSerialization propertyListWithData:scenarios options:0 format:NULL
+		                                                                           error:NULL]) {
+			read = [validation recordScenario:scenario fixtures:fixtures] && read;
+		}
+		NSData *valueCases = [NSData dataWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"FormValues.cases"]];
+		NSDictionary *values = [[[ORMFormValuesOracle alloc] init]
+			answersOf:[NSPropertyListSerialization propertyListWithData:valueCases options:0 format:NULL error:NULL]];
+		NSData *valuesWritten = [NSPropertyListSerialization dataWithPropertyList:values format:NSPropertyListXMLFormat_v1_0
+		                                                                  options:0 error:NULL];
+		if (![valuesWritten writeToFile:[fixtures stringByAppendingPathComponent:@"FormValues.expected"] atomically:YES]) {
+			return 1;
+		}
+		if (!ORMWriteExpected(oracle.entries, fixtures, @"Plans.expected")
+		    || !ORMWriteExpected(validation.entries, fixtures, @"Validation.expected")
+		    || !ORMWriteExpected(tables.entries, fixtures, @"Tables.expected")
+		    || !ORMWriteExpected(forms, fixtures, @"Forms.expected")
+		    || !ORMWriteExpected(flows, fixtures, @"Flows.expected")) {
+			return 1;
+		}
+		printf("%lu plans, %lu tables, %lu scenarios\n", (unsigned long)[oracle.entries count], (unsigned long)[tables.entries count],
+		       (unsigned long)[validation.entries count]);
+		return read ? 0 : 1;
+	}
+}

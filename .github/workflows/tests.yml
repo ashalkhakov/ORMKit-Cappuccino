@@ -1,0 +1,100 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# The checkouts lie side by side, as Scripts/setup.sh expects: this
+# repository, FreeCoreData for Cappuccino (Core Data, the tools), the
+# Cappuccino fork it pins (Foundation), and ODataKit for Cappuccino.
+#
+# What the tests compare with is made here, not committed: ORMKit's sources
+# at the release ORMKit.pin names give the models, its Linux build (on the
+# GNUstep stack its pins.env names) gives ormtool and its own ORMRuntime,
+# and Scripts/fixtures.sh and Scripts/oracle.sh make the tables and what
+# ORMKit answers of them.
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    env:
+      CC: clang
+      CXX: clang++
+      LD_LIBRARY_PATH: /opt/gnustep/lib:/opt/gnustep/Local/Library/Libraries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ORMKit-Cappuccino
+
+      - id: ormkit
+        run: echo "version=$(cat ORMKit-Cappuccino/ORMKit.pin)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ashalkhakov/ORMKit
+          ref: v${{ steps.ormkit.outputs.version }}
+          path: ORMKit
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ashalkhakov/gnustep-release-actions
+          ref: v1
+          path: release-actions
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ashalkhakov/FreeCoreData-Cappuccino
+          path: FreeCoreData-Cappuccino
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ashalkhakov/ODataKit-Cappuccino
+          path: ODataKit-Cappuccino
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - id: pin
+        run: echo "commit=$(cat FreeCoreData-Cappuccino/Cappuccino.pin)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ashalkhakov/cappuccino
+          ref: ${{ steps.pin.outputs.commit }}
+          path: Cappuccino-fork
+
+      - name: ORMKit, on the GNUstep stack it builds on
+        env:
+          VERSION: ${{ steps.ormkit.outputs.version }}
+        run: |
+          (cd ORMKit && ../release-actions/scripts/deps.sh linux)
+          list=/opt/gnustep/share/gnustep-patches/packages-ubuntu.txt
+          sudo apt-get -q update
+          sudo apt-get -q -y install $(grep -v '^#' "$list" | tr '\n' ' ')
+          sudo update-alternatives --install /usr/bin/ld ld /usr/bin/ld.gold 10
+          curl -fsSL "https://github.com/ashalkhakov/ORMKit/releases/download/v$VERSION/ormkit-$VERSION-ubuntu22.04-x86_64.tar.xz" \
+            | sudo tar xJf - -C /
+
+      - name: The fixtures, and what ORMKit answers of them
+        working-directory: ORMKit-Cappuccino
+        run: |
+          . /opt/gnustep/System/Library/Makefiles/GNUstep.sh
+          Scripts/fixtures.sh ../ORMKit
+          Scripts/oracle.sh
+
+      - name: FreeCoreData for Cappuccino, with its Foundation
+        working-directory: FreeCoreData-Cappuccino
+        run: |
+          npm ci
+          Scripts/use-local-foundation.sh ../Cappuccino-fork
+
+      - name: Tests
+        working-directory: ORMKit-Cappuccino
+        run: |
+          Scripts/setup.sh
+          Scripts/run-tests.sh -v
+
+      - name: The framework builds
+        working-directory: ORMKit-Cappuccino
+        run: PATH="$PWD/node_modules/.bin:$PATH" jake release

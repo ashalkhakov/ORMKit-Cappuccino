@@ -1,0 +1,128 @@
+# Design
+
+ORMKit for Cappuccino is a translation of ORMKit's `ORMRuntime`, file by
+file (see `CLAUDE.md` for how). This file says what was decided, what each
+object is for, and what is not here yet.
+
+## Decisions
+
+- **ORMKit arbitrates, by an oracle.** The tests do not restate what
+  ORMKit does: `Scripts/oracle.m` links ORMKit's `ORMRuntime.framework`,
+  runs it over the fixtures, and writes its answers as property lists; each
+  test makes the same inputs in Objective-J and compares. The fixtures are
+  ORMKit's samples and the models of its form tests, put through
+  `ormtool` (`Scripts/fixtures.sh`), with hand-made ones for what those do
+  not reach (`Plans/Language.plans`, `Tables/Handmade.ormplans`,
+  `Forms/Handmade/Receive.ormform`, `Flows/Purchasing.ormflow`). Only those
+  are committed; the rest is made from the ORMKit release `ORMKit.pin`
+  names, in CI on Linux (ORMKit's GNUstep build), on the Mac from a build
+  of ORMKit. ORMKit answers the same on both, but for the cases marked
+  `unsettled` (below).
+- **A property list holds no nil.** Where ORMKit answers nil, the oracle
+  writes `(nil)`, and the test does too. A refusal of the form's own is
+  said under `(form)`, not `""`: the fork's XML reader takes an empty key
+  for `false`.
+- **Asynchronous only.** ORMKit's session has a waiting form of each step
+  (the run loop turning); a page cannot wait, so only the completion forms
+  are here. A source answers each completion once, at once or later.
+- **Completions are functions; their work is methods.** A source's answer
+  comes to a function, as the API needs; what is done with it
+  (`-takeRead:etag:`, `-takeThrough:`…) is a method of the session.
+- **Resources are read synchronously**, as FreeCoreData reads a `.momd`:
+  `+tablesNamed:`, `+formNamed:`, `+flowNamed:` read once and keep what
+  they read; registering one under the name comes first.
+- **Values matched to ORMKit's quirks.** Decimals are read from the text's
+  numeric prefix; dates leniently (one-digit fields, a zone in any of
+  ISO 8601's forms), the Julian calendar before 1582-10-15; integers clamp
+  at 64 bits; doubles are written `%0.16g`. These are what ORMKit's
+  Foundation does, and the oracle pins them.
+
+## Objects
+
+**ORMQueryPlan** (information holder). Knows a plan: its steps, paths,
+values, conditions, definitions, columns and sorts. Does: reads one from a
+property list and writes it back; says it; binds parameters; says the
+trails it reads and whether it lists or orders the object read.
+Collaborates with: ORMTables, ORMForm, ORMValidator.
+
+**ORMTables** (structurer). Knows a model's tables: queries, stored
+derivations, rules and their checks, joined types, seeds, and keys of a
+later format kept as they are. Does: reads and writes them; seeds a
+context. Decides: whether a table is one it can read. Collaborates with:
+ORMValidator, Core Data's entities.
+
+**ORMValidator** (service provider). Knows the tables and its plan
+checker. Decides: whether an object holds a rule (present, true, all, any,
+not, count, sets, ring, unique, compare, within; a plan through the
+checker). Does: gathers an object's violations, deontic or not, into
+Core Data's validation error. Collaborates with: ORMTables,
+`CPManagedObject(ORMValidator)` (an object's violation, its uniqueness).
+
+**ORMFormElement** (information holder). Knows an element of a form: its
+name, kind, type, column, role, label, hint, items, path, group, subtype,
+what it identifies, its aggregate and its own read. Does: an item's label.
+
+**ORMForm** (structurer). Knows a form's contract: its elements, read,
+choices and identify plans, repeats, parts, groups, action and messages.
+Does: makes its instance (given values, a row read, own reads,
+aggregates); says the plan for a reference's choices or for finding one.
+Decides: at which element a refusal is said, and in what words.
+Collaborates with: ORMQueryPlan, ORMFormValues' functions.
+
+**ORMFormSession** (coordinator). Knows a form being filled in: its values,
+the object's key, what was last read and its version, the other anchors',
+the last save's errors and key. Does: opens, sets values (finding
+references, reading what shows through them), asks choices, saves and
+reads back, or hands the values to a submitting function. Collaborates
+with: ORMForm, its source (which reads, finds and saves).
+
+**ORMFlowSession** (controller). Knows a flow's screens, entries and ways,
+the steps open, and what each left screen had. Decides: where a way leads
+and what it gives (a row, a result, an earlier screen's value). Does:
+begins at an entry, takes ways. Collaborates with: ORMFlowStep,
+ORMFlowWay (information holders).
+
+Free functions are value arithmetic only: `ORMFormValues.j` reads and
+writes an element's text (`ORMFormValue`, `ORMFormText`,
+`ORMFormDecimalOf`…), `ORMQueryPlan.j` says and tests property list values
+(`ORMPlanSaid`, `ORMPlanIs…`).
+
+## Translated
+
+| ORMKit                    | Here                      |
+| ------------------------- | ------------------------- |
+| ORMQueryPlan.m            | ORMQueryPlan.j, without ORMPlanApply and computing |
+| ORMTables.m               | ORMTables.j, without running queries |
+| ORMValidator.m            | ORMValidator.j            |
+| ORMFormValues.m           | ORMFormValues.j           |
+| ORMForm.m                 | ORMForm.j                 |
+| ORMFormSession.m          | ORMFormSession.j, asynchronous; a source given |
+| ORMFlowSession.m          | ORMFlowSession.j          |
+
+## Not here yet
+
+- The interpreter: ORMQueryInterpreter, ORMQueryPlanChecker (plan rules
+  are checked only by a checker given), ORMCursor, ORMTuple, ORMWindow,
+  ORMPlanApply; running a query of the tables.
+- The sources: ORMForm+Store and ORMFormStore (the app's own context),
+  ORMForm+Service, ORMFormService and ORMQueryOData (over ODataKit for
+  Cappuccino).
+- ORMSaveHook and ORMJoinedObject.
+
+## Bugs matched or worked around
+
+- `ORMKIT:` ORMKit's `ORMFormValue` takes a decimal from the text's
+  numeric prefix ("12abc" is 12, "-" is 0). Matched in
+  `ORMFormValues.j` until ORMKit refuses such text.
+- `unsettled` in `FormValues.cases`: four cases ORMKit answers differently
+  on Apple and GNUstep. Three are the decimal-prefix bug above
+  (`"2026-11-10T08:30:15.25Z"` is 2026 on Apple, 2026.25 on GNUstep; `"-"`
+  0 and NaN); one is GNUstep reading a double of thirty digits one digit
+  short (gnustep-patches). Not compared until they are fixed.
+- `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
+  NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
+  `ORMForm.j`).
+- Cappuccino's XML property list reader takes `<key></key>` for the key
+  `false` (`CFPropertyList.js`: `TEXT_CONTENT` of no text is `false`; a
+  `<string>` is guarded, a `<key>` not). To fix in the fork; meanwhile the
+  oracle says the form's own refusals under `(form)`.

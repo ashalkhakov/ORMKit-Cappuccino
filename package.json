@@ -1,0 +1,19 @@
+{
+    "name": "ormkit-cappuccino",
+    "version": "0.1.0",
+    "private": true,
+    "description": "ORMKit's runtime for Cappuccino: an ORM model's plans, rules and forms, run in the browser",
+    "license": "LGPL-2.1-only",
+    "scripts": {
+        "test": "Scripts/run-tests.sh"
+    },
+    "objj-frameworks": [
+        "Frameworks"
+    ],
+    "objj-debug-frameworks": [
+        "Frameworks/Debug"
+    ],
+    "engines": {
+        "node": ">=18.0.0"
+    }
+}

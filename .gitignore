@@ -1,0 +1,15 @@
+node_modules
+Build
+.DS_Store
+Frameworks
+# Made from the ORMKit release ORMKit.pin names (Scripts/fixtures.sh,
+# Scripts/oracle.sh); only the hand-made fixtures are committed.
+/Tests/Fixtures/*.expected
+/Tests/Fixtures/Company/
+/Tests/Fixtures/Customers/
+/Tests/Fixtures/Fleet/
+/Tests/Fixtures/Metamodel/
+/Tests/Fixtures/SampleModel/
+/Tests/Fixtures/University/
+/Tests/Fixtures/Forms/*
+!/Tests/Fixtures/Forms/Handmade/
