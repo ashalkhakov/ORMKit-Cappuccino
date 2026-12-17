@@ -355,6 +355,8 @@
 	<dict>
 		<key>function</key>
 		<string>divide</string>
+		<key>unsettled</key>
+		<string>GNUstep: a decimal quotient keeps 35 digits, Apple 38</string>
 		<key>values</key>
 		<array>
 			<dict>

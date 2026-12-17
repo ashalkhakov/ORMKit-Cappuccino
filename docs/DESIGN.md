@@ -220,9 +220,11 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
   sixteen digits, so a double of seventeen comes back another
   (gnustep-patches' `plist-real-precision`). Not compared until they are
   fixed.
-- `unsettled` in `Computing.cases`: two cases where GNUstep makes a
+- `unsettled` in `Computing.cases`: three cases. In two, GNUstep makes a
   decimal of a double with six digits (`round(123456.789, 2)` is 123457;
-  gnustep-patches' `decimal-from-double`).
+  gnustep-patches' `decimal-from-double`). In one, GNUstep's decimal
+  quotient keeps 35 digits where Apple's and Cappuccino's keep 38
+  (`divide(1, 3)`); not yet patched.
 - `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
   NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
   `ORMForm.j`).
