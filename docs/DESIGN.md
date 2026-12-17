@@ -210,9 +210,12 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 
 ## Bugs matched or worked around
 
-- `unsettled` in `Computing.cases`: one case, where GNUstep's decimal
-  quotient keeps 35 digits and Apple's and Cappuccino's 38
-  (`divide(1, 3)`). Not compared until GNUstep's is fixed.
+- `unsettled` in `Computing.cases`: two cases GNUstep answers otherwise
+  than Apple. Its decimal quotient keeps 35 digits where Apple's and
+  Cappuccino's keep 38 (`divide(1, 3)`); and it makes a decimal a double
+  by multiplying the mantissa by a power of ten, so 123456.79 becomes
+  123456.79000000001, one ulp off (`round(123456.789, 2)`). Not compared
+  until GNUstep's are fixed.
 - `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
   NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
   `ORMForm.j`).
