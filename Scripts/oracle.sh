@@ -17,6 +17,6 @@ else
     # gnustep-config's flags warn of what is no fault here (-Wall's
     # GNUstep extras): only errors stop it.
     clang $(gnustep-config --objc-flags) -fobjc-arc -w "$here/Scripts/oracle.m" -o "$work/oracle" \
-        $(gnustep-config --base-libs) -lORMRuntime -lODataService -lODataKit -lCoreData
+        $(gnustep-config --base-libs) -lORMRuntime -lODataService -lODataKit -lCoreData -ldispatch
 fi
 "$work/oracle" "$here/Tests/Fixtures"
