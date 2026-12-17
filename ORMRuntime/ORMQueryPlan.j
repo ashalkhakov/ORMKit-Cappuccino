@@ -1907,8 +1907,9 @@ function ORMPlanDecimalDifference(/* CPDecimalNumber */ left, /* CPDecimalNumber
     return CPDecimalIsZero([right decimalValue]) ? left : [left decimalNumberBySubtracting:right];
 }
 
-/* A value's kind, for comparing: a number, a string, a date or other. */
-var ORMPlanCompareRank = function(value)
+/* A value's kind, for comparing: 0 a number, 1 a string, 2 a date, 3
+   another. */
+function ORMPlanCompareRank(/* id */ value)
 {
     if (ORMPlanIsNumeric(value))
         return 0;
@@ -1917,7 +1918,7 @@ var ORMPlanCompareRank = function(value)
         return 1;
 
     return value instanceof Date ? 2 : 3;
-};
+}
 
 /* The order of two values of a kind: numbers (a decimal with either),
    strings, dates; -compare:'s answer.

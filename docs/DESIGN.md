@@ -94,6 +94,17 @@ aggregate of the tuples whose key compares with a bound, or two (a binary
 search, not a pass over the group). Collaborates with: the order it is
 given, `ORMWindowsOf` (a window for each part's tuples).
 
+**ORMBatch** (information holder). Knows the objects a cursor read and
+what was read for them by name. **ORMFilterCursor**,
+**ORMBindJoinCursor** (service providers): a batch's objects an evaluator
+keeps; a batch with what a read answered for it. **ORMPageReader**,
+**ORMUnionReader** (coordinators): pages of rows from cursors or from
+variants, none twice, sorted where the input is not. **ORMSeek**
+(information holder): the order a scan reads in, and what comes after an
+object. A cursor, an evaluator and a page source are roles (ORMKit's
+protocols), said in `ORMCursor.j`'s comments; their completions are
+functions, what they do a method.
+
 Free functions are value arithmetic only: `ORMFormValues.j` reads and
 writes an element's text (`ORMFormValue`, `ORMFormText`,
 `ORMFormDecimalOf`…), `ORMQueryPlan.j` says and tests property list values
@@ -116,12 +127,14 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 | ORMFlowSession.m          | ORMFlowSession.j          |
 | ORMTuple.m                | ORMTuple.j, keyed by a text of its values |
 | ORMWindow.m               | ORMWindow.j               |
+| ORMCursor.m               | ORMCursor.j; one thread, so no locks |
+| ORMQueryInterpreter.m     | ORMQueryInterpreter.j: ORMQueryResult only |
 
 ## Not here yet
 
 - The interpreter: ORMQueryInterpreter, ORMQueryPlanChecker (plan rules
-  are checked only by a checker given), ORMCursor; running a query of
-  the tables.
+  are checked only by a checker given); running a query of the tables
+  against the app's own context.
 - The sources: ORMForm+Store and ORMFormStore (the app's own context),
   ORMForm+Service, ORMFormService and ORMQueryOData (over ODataKit for
   Cappuccino).
