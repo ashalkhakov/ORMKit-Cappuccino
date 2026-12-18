@@ -354,6 +354,12 @@ function ORMFormTextOf(value)
         _isNew = _original == nil || keyText.length === 0;
         _keyAttribute = [[entity attributesByName] objectForKey:[form keyElement] || @""];
         _key = ORMFormValue(keyText, _keyAttribute, @ref(problem));
+
+        /* A new object with no key: one made here where the key is a UUID
+           or text (the service makes only whole numbers), read back from
+           the service's answer. */
+        if (_isNew && _key == nil && keyText.length === 0)
+            _key = ORMFormMadeKey(_keyAttribute);
     }
 
     return self;

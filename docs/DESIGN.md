@@ -36,7 +36,9 @@ object is for, and what is not here yet.
   keeps the requests and the answers. A form's own requests and saves are
   compared on the oracle's sample values (`FormRequests.expected`): each
   element's of its type, each repeat two keyed rows, so no key is made at
-  random.
+  random. A scenario's new object is given a key at random (a UUID): in
+  the requests, a UUID the scenario never gave is said `(made)`, by the
+  oracle and the test alike.
 - **A property list holds no nil.** Where ORMKit answers nil, the oracle
   writes `(nil)`, and the test does too. A refusal of the form's own is
   said under `(form)`, not `""`: the fork's XML reader takes an empty key
@@ -92,8 +94,10 @@ Collaborates with: ORMQueryPlan, ORMFormValues' functions.
 the object's key, what was last read and its version, the other anchors',
 the last save's errors and key. Does: opens, sets values (finding
 references, reading what shows through them), asks choices, saves and
-reads back, or hands the values to a submitting function. Collaborates
-with: ORMForm, its source (which reads, finds and saves).
+reads back, or hands the values to a submitting function; saves several
+sessions of one source as one (`+saveSessions:completion:`), each told
+its own refusals (its place, "1/", before them in the source's answer).
+Collaborates with: ORMForm, its source (which reads, finds and saves).
 
 **ORMFlowSession** (controller). Knows a flow's screens, entries and ways,
 the steps open, and what each left screen had. Decides: where a way leads

@@ -82,6 +82,21 @@ var ORMFormStatusOf = function(exchange)
     return [response isKindOfClass:[CPHTTPURLResponse class]] ? [response statusCode] : 0;
 };
 
+/* An anchor's errors, by its elements, its prefix before them. */
+function ORMFormErrorsAfter(/* CPString */ prefix, /* CPDictionary */ errors)
+{
+    if (!prefix)
+        return errors;
+
+    var said = @{},
+        keys = [errors allKeys];
+
+    for (var i = 0; i < keys.length; i++)
+        [said setObject:[errors objectForKey:keys[i]] forKey:prefix + keys[i]];
+
+    return said;
+}
+
 @implementation ORMFormService : CPObject
 {
     CPURL                _serviceRoot @accessors(readonly, getter=serviceRoot);
@@ -358,8 +373,9 @@ var ORMFormStatusOf = function(exchange)
 
 #pragma mark Saving
 
-/* completion(keys, errors, error). */
-- (void)saveForms:(CPArray)forms instances:(CPArray)instances originals:(CPArray)originals etags:(CPArray)etags completion:(Function)completion
+/* completion(keys, errors, error): each anchor's errors after its prefix. */
+- (void)saveForms:(CPArray)forms instances:(CPArray)instances originals:(CPArray)originals etags:(CPArray)etags
+         prefixes:(CPArray)prefixes completion:(Function)completion
 {
     var values = [],
         finding = [];
@@ -378,24 +394,26 @@ var ORMFormStatusOf = function(exchange)
        refused at the first of them. */
     var unfound = @{};
 
-    [self identify:finding index:0 forms:forms values:values unfound:unfound completion:function(error)
+    [self identify:finding index:0 forms:forms values:values prefixes:prefixes unfound:unfound completion:function(error)
     {
         if (error != nil)
             completion(nil, nil, error);
         else if ([unfound count] > 0)
             completion(nil, unfound, nil);
         else if (forms.length === 1)
-            [self saveForm:forms[0] values:values[0] original:[originals firstObject] etag:[etags firstObject] completion:completion];
+            [self saveForm:forms[0] values:values[0] original:[originals firstObject] etag:[etags firstObject] prefix:prefixes[0] || @""
+                completion:completion];
         else
-            [self saveAnchors:forms values:values originals:originals etags:etags completion:completion];
+            [self saveAnchors:forms values:values originals:originals etags:etags prefixes:prefixes completion:completion];
     }];
 }
 
 /* Each reference found by values entered, from the one at the index on
    ([the form's index, the reference's name]), its key put in the form's
-   values; those none is found for, said in unfound. completion(error). */
-- (void)identify:(CPArray)finding index:(int)index forms:(CPArray)forms values:(CPArray)values unfound:(CPDictionary)unfound
-      completion:(Function)completion
+   values; those none is found for, said in unfound, after their form's
+   prefix. completion(error). */
+- (void)identify:(CPArray)finding index:(int)index forms:(CPArray)forms values:(CPArray)values prefixes:(CPArray)prefixes
+         unfound:(CPDictionary)unfound completion:(Function)completion
 {
     if (index === finding.length)
         return completion(nil);
@@ -415,9 +433,9 @@ var ORMFormStatusOf = function(exchange)
         var first = [[form elementsIdentifying:name] firstObject];
 
         if (key.length === 0 && first != nil && ORMFormTextOf([formValues objectForKey:first]).length > 0)
-            [unfound setObject:[form unfoundMessageNamed:name] forKey:i === 0 ? first : [form name] + @"/" + first];
+            [unfound setObject:[form unfoundMessageNamed:name] forKey:(prefixes[i] || @"") + first];
 
-        [self identify:finding index:index + 1 forms:forms values:values unfound:unfound completion:completion];
+        [self identify:finding index:index + 1 forms:forms values:values prefixes:prefixes unfound:unfound completion:completion];
     }];
 }
 
@@ -441,8 +459,10 @@ var ORMFormStatusOf = function(exchange)
 }
 
 /* One anchor: submitted to the form's action, or saved by a POST of a new
-   object or a PATCH of what changed. */
-- (void)saveForm:(ORMForm)form values:(CPDictionary)values original:(id)original etag:(id)etag completion:(Function)completion
+   object or a PATCH of what changed; refused, by its elements after the
+   prefix. */
+- (void)saveForm:(ORMForm)form values:(CPDictionary)values original:(id)original etag:(id)etag prefix:(CPString)prefix
+      completion:(Function)completion
 {
     var error = nil,
         save = [form action] != nil
@@ -455,11 +475,12 @@ var ORMFormStatusOf = function(exchange)
 
     [self send:[self HTTPRequestOf:save] completion:function(exchange)
     {
-        [self saved:exchange form:form values:values completion:completion];
+        [self saved:exchange form:form values:values prefix:prefix completion:completion];
     }];
 }
 
-- (void)saved:(ODataExchange)exchange form:(ORMForm)form values:(CPDictionary)values completion:(Function)completion
+- (void)saved:(ODataExchange)exchange form:(ORMForm)form values:(CPDictionary)values prefix:(CPString)prefix
+   completion:(Function)completion
 {
     var status = ORMFormStatusOf(exchange);
 
@@ -470,7 +491,8 @@ var ORMFormStatusOf = function(exchange)
     {
         var errors = [form elementErrorsOfResponse:[exchange data] || @"" model:_model];
 
-        return completion(nil, [errors count] > 0 ? errors : @{ @"": @"The service refused it (" + status + @")." }, nil);
+        return completion(nil, ORMFormErrorsAfter(prefix, [errors count] > 0 ? errors : @{ @"": @"The service refused it (" + status + @")." }),
+                          nil);
     }
 
     var key = [values objectForKey:[form keyElement]],
@@ -491,7 +513,8 @@ var ORMFormStatusOf = function(exchange)
 
 /* Every anchor saved as one: a $batch of one change set, each anchor's
    request in it; refused, by each one's elements. */
-- (void)saveAnchors:(CPArray)forms values:(CPArray)values originals:(CPArray)originals etags:(CPArray)etags completion:(Function)completion
+- (void)saveAnchors:(CPArray)forms values:(CPArray)values originals:(CPArray)originals etags:(CPArray)etags prefixes:(CPArray)prefixes
+         completion:(Function)completion
 {
     var requests = [];
 
@@ -524,13 +547,13 @@ var ORMFormStatusOf = function(exchange)
     [http setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [self send:http completion:function(exchange)
     {
-        [self anchors:forms values:values saved:exchange completion:completion];
+        [self anchors:forms values:values prefixes:prefixes saved:exchange completion:completion];
     }];
 }
 
 /* What the $batch's answer says of each anchor: its key, or what it was
    refused for. */
-- (void)anchors:(CPArray)forms values:(CPArray)values saved:(ODataExchange)exchange completion:(Function)completion
+- (void)anchors:(CPArray)forms values:(CPArray)values prefixes:(CPArray)prefixes saved:(ODataExchange)exchange completion:(Function)completion
 {
     var status = ORMFormStatusOf(exchange),
         answer = ORMFormJSONOf([exchange data]),
@@ -539,7 +562,7 @@ var ORMFormStatusOf = function(exchange)
     if ([exchange error] != nil || status === 0 || (status >= 400 && responses == nil))
     {
         if (status >= 400)
-            return completion(nil, [forms[0] elementErrorsOfResponse:[exchange data] || @"" model:_model], nil);
+            return completion(nil, ORMFormErrorsAfter(prefixes[0], [forms[0] elementErrorsOfResponse:[exchange data] || @"" model:_model]), nil);
 
         return completion(nil, nil, [exchange error] || ORMFormServiceError(@"The service did not answer."));
     }
@@ -561,11 +584,9 @@ var ORMFormStatusOf = function(exchange)
 
         if (code >= 400 || response == nil)
         {
-            var said = body != nil ? [form elementErrorsOfResponse:OISJSONText(body) model:_model] : @{ @"": @"The service refused it." },
-                saidKeys = [said allKeys];
+            var said = body != nil ? [form elementErrorsOfResponse:OISJSONText(body) model:_model] : @{ @"": @"The service refused it." };
 
-            for (var k = 0; k < saidKeys.length; k++)
-                [errors setObject:[said objectForKey:saidKeys[k]] forKey:i === 0 ? saidKeys[k] : ([form name] || @"") + @"/" + saidKeys[k]];
+            [errors addEntriesFromDictionary:ORMFormErrorsAfter(prefixes[i], said)];
 
             keys.push(@"");
             continue;

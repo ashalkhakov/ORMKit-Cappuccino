@@ -642,5 +642,105 @@
 		<key>op</key>
 		<string>identify</string>
 	</dict>
+	<dict>
+		<key>answers</key>
+		<array>
+			<dict>
+				<key>body</key>
+				<string>{&quot;responses&quot;: [{&quot;id&quot;: &quot;1&quot;, &quot;status&quot;: 201, &quot;body&quot;: {&quot;Id&quot;: &quot;00000000-0000-4000-8000-000000000011&quot;}}, {&quot;id&quot;: &quot;2&quot;, &quot;status&quot;: 400, &quot;body&quot;: {&quot;error&quot;: {&quot;code&quot;: &quot;400&quot;, &quot;message&quot;: &quot;No.&quot;, &quot;details&quot;: [{&quot;target&quot;: &quot;Plate&quot;, &quot;message&quot;: &quot;Taken.&quot;}, {&quot;message&quot;: &quot;Not today.&quot;}]}}}]}</string>
+				<key>status</key>
+				<integer>200</integer>
+			</dict>
+		</array>
+		<key>etags</key>
+		<array>
+			<string>(none)</string>
+			<string>(none)</string>
+		</array>
+		<key>forms</key>
+		<array>
+			<string>Fleet/NewVehicle.ormform</string>
+			<string>Fleet/NewVehicle.ormform</string>
+		</array>
+		<key>instances</key>
+		<array>
+			<dict>
+				<key>id</key>
+				<string></string>
+				<key>plate</key>
+				<string>ABC 123</string>
+			</dict>
+			<dict>
+				<key>id</key>
+				<string></string>
+				<key>plate</key>
+				<string>ABC 124</string>
+			</dict>
+		</array>
+		<key>name</key>
+		<string>two sessions of one form, the second refused</string>
+		<key>op</key>
+		<string>save</string>
+		<key>originals</key>
+		<array>
+			<string>(none)</string>
+			<string>(none)</string>
+		</array>
+		<key>prefixes</key>
+		<array>
+			<string>0/</string>
+			<string>1/</string>
+		</array>
+	</dict>
+	<dict>
+		<key>answers</key>
+		<array>
+			<dict>
+				<key>body</key>
+				<string>{&quot;responses&quot;: [{&quot;id&quot;: &quot;1&quot;, &quot;status&quot;: 201, &quot;body&quot;: {&quot;Id&quot;: &quot;00000000-0000-4000-8000-000000000011&quot;}}, {&quot;id&quot;: &quot;2&quot;, &quot;status&quot;: 201, &quot;body&quot;: {&quot;Id&quot;: &quot;00000000-0000-4000-8000-000000000012&quot;}}]}</string>
+				<key>status</key>
+				<integer>200</integer>
+			</dict>
+		</array>
+		<key>etags</key>
+		<array>
+			<string>(none)</string>
+			<string>(none)</string>
+		</array>
+		<key>forms</key>
+		<array>
+			<string>Fleet/NewVehicle.ormform</string>
+			<string>Fleet/NewVehicle.ormform</string>
+		</array>
+		<key>instances</key>
+		<array>
+			<dict>
+				<key>id</key>
+				<string></string>
+				<key>plate</key>
+				<string>ABC 125</string>
+			</dict>
+			<dict>
+				<key>id</key>
+				<string></string>
+				<key>plate</key>
+				<string>ABC 126</string>
+			</dict>
+		</array>
+		<key>name</key>
+		<string>two sessions of one form saved</string>
+		<key>op</key>
+		<string>save</string>
+		<key>originals</key>
+		<array>
+			<string>(none)</string>
+			<string>(none)</string>
+		</array>
+		<key>prefixes</key>
+		<array>
+			<string>0/</string>
+			<string>1/</string>
+		</array>
+	</dict>
 </array>
 </plist>

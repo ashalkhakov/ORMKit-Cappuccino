@@ -146,6 +146,24 @@ function ORMFormKeysOf(/* CPString */ text)
     return [keys sortedArrayUsingSelector:@selector(compare:)];
 }
 
+/* A new object's key, made where the key is a UUID or text: a new UUID
+   (its text for text); nil for a key of another type, which is the
+   service's to make. */
+function ORMFormMadeKey(/* CPAttributeDescription */ attribute)
+{
+    switch ([attribute attributeType])
+    {
+        case CPStringAttributeType:
+            return [[CPUUID UUID] UUIDString];
+
+        case CPUUIDAttributeType:
+            return [CPUUID UUID];
+
+        default:
+            return nil;
+    }
+}
+
 /* The instance's text as the attribute's value: nil for "", and why not
    where it is no value of the attribute's type; the text itself where there
    is no attribute, or it is of a type kept as text. */
