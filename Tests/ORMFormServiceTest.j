@@ -52,6 +52,49 @@ function ORMTestListedJSON(json)
     return json;
 }
 
+/* Every string a scenario gives, at any depth. */
+function ORMTestStringsOf(value, strings)
+{
+    if (typeof value === "string")
+        strings[value] = YES;
+    else if (Array.isArray(value))
+        for (var i = 0; i < value.length; i++)
+            ORMTestStringsOf(value[i], strings);
+    else if (value != nil && value.isa && [value isKindOfClass:[CPDictionary class]])
+    {
+        var keys = [value allKeys];
+
+        for (var i = 0; i < keys.length; i++)
+            ORMTestStringsOf([value objectForKey:keys[i]], strings);
+    }
+
+    return strings;
+}
+
+/* The requests, each key made for a new object (a UUID the scenario never
+   gave) said "(made)": a new one each run. The oracle says them so. */
+function ORMTestMadeKeysSaid(value, given)
+{
+    if (typeof value === "string")
+        return !given[value] && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(value) ? @"(made)" : value;
+
+    if (Array.isArray(value))
+        return value.map(function(each) { return ORMTestMadeKeysSaid(each, given); });
+
+    if (value != nil && value.isa && [value isKindOfClass:[CPDictionary class]])
+    {
+        var said = @{},
+            keys = [value allKeys];
+
+        for (var i = 0; i < keys.length; i++)
+            [said setObject:ORMTestMadeKeysSaid([value objectForKey:keys[i]], given) forKey:keys[i]];
+
+        return said;
+    }
+
+    return value;
+}
+
 /* A transport that answers each request with the next answer of a script
    ({ status, body }; status 0, no response), and keeps the requests as the
    oracle does: the method, the URL, the headers a save sets, the body. */
@@ -260,7 +303,11 @@ function ORMTestListedJSON(json)
         for (var i = 0; i < tags.length; i++)
             etags.push([self given:tags[i]]);
 
-        [service saveForms:forms instances:[scenario objectForKey:@"instances"] originals:originals etags:etags
+        /* Each anchor's errors after its prefix: a session's own, but
+           where the scenario gives several sessions' ("1/"). */
+        var prefixes = [scenario objectForKey:@"prefixes"] || [ORMForm errorPrefixesOf:forms after:@""];
+
+        [service saveForms:forms instances:[scenario objectForKey:@"instances"] originals:originals etags:etags prefixes:prefixes
                 completion:function(keys, errors, error)
         {
             answer = @{ @"keys": [self orNil:keys], @"errors": errors != nil ? [self said:errors] : @"(nil)",
@@ -305,7 +352,8 @@ function ORMTestListedJSON(json)
             answer = [self answerOf:scenario service:service forms:[self formsOf:files]];
 
         [self assert:[entry objectForKey:@"name"] equals:name];
-        [self assert:[entry objectForKey:@"requests"] equals:[transport requests] message:name + @": the requests"];
+        [self assert:[entry objectForKey:@"requests"] equals:ORMTestMadeKeysSaid([transport requests], ORMTestStringsOf(scenario, {}))
+             message:name + @": the requests"];
         [self assert:[entry objectForKey:@"answer"] equals:answer message:name];
         [self assert:[entry objectForKey:@"unanswered"] equals:[transport answers].length message:name + @": the answers used"];
     }
@@ -333,7 +381,8 @@ function ORMTestListedJSON(json)
     [self assert:2 equals:requests.length];
     [self assert:@"POST" equals:[requests[0] objectForKey:@"method"]];
     [self assert:@"http://example.test/odata/Vehicles" equals:[requests[0] objectForKey:@"url"]];
-    [self assert:@{ @"Plate": @"ABC 123" } equals:[requests[0] objectForKey:@"body"]];
+    /* Its key made here, the service's answer read back. */
+    [self assert:@{ @"Id": @"(made)", @"Plate": @"ABC 123" } equals:ORMTestMadeKeysSaid([requests[0] objectForKey:@"body"], {})];
     [self assert:@"GET" equals:[requests[1] objectForKey:@"method"]];
     [self assert:key equals:[session valueForElement:@"id"]];
 }

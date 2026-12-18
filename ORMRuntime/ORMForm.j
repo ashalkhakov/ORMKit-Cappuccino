@@ -784,6 +784,20 @@ var ORMRegisteredForms = @{};
     return ORMPlanIsArray(groups) ? groups : [];
 }
 
+/* What a session's anchors' refusals are said under: the first form's by
+   its elements, each other's by its name before them ("NewSupplier/");
+   each after the prefix given ("2/" for the third of several sessions
+   saved together). */
++ (CPArray)errorPrefixesOf:(CPArray)forms after:(CPString)prefix
+{
+    var prefixes = [];
+
+    for (var i = 0; i < forms.length; i++)
+        prefixes.push(i === 0 ? prefix : prefix + ([forms[i] name] || @"") + @"/");
+
+    return prefixes;
+}
+
 /* What the error says, in the app's words where it is of a rule they say. */
 - (CPString)messageOf:(CPError)error
 {

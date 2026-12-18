@@ -44,12 +44,14 @@
 //   - throughValuesOf:form:completion:        completion(through)
 //         What is shown through the references (an order's supplier's
 //         name), as their objects have it now.
-//   - saveForms:instances:originals:etags:completion:   completion(keys, errors, error)
-//         The anchors' values saved as one, the form's own first: each
-//         one's key, in order. Where the save is refused, what each was
-//         refused for, the first form's by its elements and each other's by
-//         its name before them ("NewSupplier/contact/contactName"), "" for
-//         the form's own; where it could not be sent, why. Each original is
+//   - saveForms:instances:originals:etags:prefixes:completion:   completion(keys, errors, error)
+//         The anchors' values saved as one, the form's own first (several
+//         sessions' together): each one's key, in order. Where the save is
+//         refused, what each was refused for, by its elements, each
+//         anchor's with its prefix before them (a session's own: "" for
+//         the form, "NewSupplier/" for a part,
+//         "NewSupplier/contact/contactName"), the prefix alone for what is
+//         of no element; where it could not be sent, why. Each original is
 //         the values as last read (CPNull for a new one), each etag their
 //         version (CPNull for none).
 
@@ -425,13 +427,20 @@ var ORMFormSessionError = function(text)
         return;
     }
 
-    /* Every anchor, one save: the form's own first. */
+    [ORMFormSession saveSessions:[self] completion:completion];
+}
+
+/* Every anchor of the session, the form's own first: its form, its values,
+   as last read and their version, and what its refusals are said under. */
+- (CPArray)addAnchorsTo:(CPArray)instances originals:(CPArray)originals etags:(CPArray)etags prefixes:(CPArray)prefixes
+                  after:(CPString)prefix
+{
     var forms = [_form].concat([_form parts]),
-        instances = [[_values copy]],
-        originals = [_original != nil ? _original : [CPNull null]],
-        etags = [_etag != nil ? _etag : [CPNull null]],
-        parts = [_form parts],
-        session = self;
+        parts = [_form parts];
+
+    instances.push([_values copy]);
+    originals.push(_original != nil ? _original : [CPNull null]);
+    etags.push(_etag != nil ? _etag : [CPNull null]);
 
     for (var i = 0; i < parts.length; i++)
     {
@@ -445,31 +454,105 @@ var ORMFormSessionError = function(text)
         etags.push(etag != nil ? etag : [CPNull null]);
     }
 
-    [_source saveForms:forms instances:instances originals:originals etags:etags completion:function(keys, errors, error)
+    prefixes.push.apply(prefixes, [ORMForm errorPrefixesOf:forms after:prefix]);
+
+    return forms;
+}
+
+/* What its sessions' save refused that is the session's, after its prefix:
+   by its elements, as its own save says them. */
+- (void)takeErrors:(CPDictionary)errors after:(CPString)prefix
+{
+    var own = @{},
+        keys = [errors allKeys];
+
+    for (var i = 0; i < keys.length; i++)
+        if (keys[i].indexOf(prefix) === 0)
+            [own setObject:[errors objectForKey:keys[i]] forKey:keys[i].substring(prefix.length)];
+
+    _errors = own;
+}
+
+- (void)forgetSave
+{
+    _errors = @{};
+    _savedKey = nil;
+}
+
+/* What the session's refusals are said under, of the sessions saved
+   together: none for one alone, its place among several ("2/"). */
++ (CPString)errorPrefixOf:(int)index among:(int)count
+{
+    return count === 1 ? @"" : index + @"/";
+}
+
+/* Several sessions' values saved as one, through the source they share:
+   the service sends one change set ($batch); refused, none is, and each
+   session's errors say what it was refused for, as its own save would.
+   completion(saved, error). A session that submits is saved on its own. */
++ (void)saveSessions:(CPArray)sessions completion:(Function)completion
+{
+    var source = sessions.length > 0 ? [sessions[0] source] : nil;
+
+    for (var i = 0; i < sessions.length; i++)
+        if (source == nil || [sessions[i] source] !== source || [sessions[i] submitting] != nil)
+            return completion(NO, ORMFormSessionError(@"Sessions are saved together through one source, and none is submitted."));
+
+    if (sessions.length === 0)
+        return completion(YES, nil);
+
+    var forms = [],
+        instances = [],
+        originals = [],
+        etags = [],
+        prefixes = [],
+        anchors = [];
+
+    for (var i = 0; i < sessions.length; i++)
+    {
+        [sessions[i] forgetSave];
+
+        var own = [sessions[i] addAnchorsTo:instances originals:originals etags:etags prefixes:prefixes
+                                      after:[self errorPrefixOf:i among:sessions.length]];
+
+        anchors.push(own);
+        forms = forms.concat(own);
+    }
+
+    [source saveForms:forms instances:instances originals:originals etags:etags prefixes:prefixes completion:function(keys, errors, error)
     {
         if ([errors count] > 0)
         {
-            [session takeErrors:errors];
-            completion(NO, nil);
-            return;
+            for (var i = 0; i < sessions.length; i++)
+                [sessions[i] takeErrors:errors after:[self errorPrefixOf:i among:sessions.length]];
+
+            return completion(NO, nil);
         }
 
         if (keys == nil)
-        {
-            completion(NO, error);
-            return;
-        }
+            return completion(NO, error);
 
-        [session readBack:forms keys:keys index:0 completion:function()
+        [self readBack:sessions anchors:anchors keys:keys index:0 offset:0 completion:function()
         {
             completion(YES, nil);
         }];
     }];
 }
 
-- (void)takeErrors:(CPDictionary)errors
+/* Each session saved, from the one at the index on, read again: its
+   anchors' keys from the offset in keys. */
++ (void)readBack:(CPArray)sessions anchors:(CPArray)anchors keys:(CPArray)keys index:(int)index offset:(int)offset
+      completion:(Function)completion
 {
-    _errors = [errors copy];
+    if (index >= sessions.length)
+        return completion();
+
+    var forms = anchors[index];
+
+    [sessions[index] readBack:forms keys:keys.slice(offset, offset + forms.length) index:0 completion:function()
+    {
+        [self readBack:sessions anchors:anchors keys:keys index:index + 1 offset:offset + forms.length completion:completion];
+    }];
 }
 
 /* Each anchor saved, from the one at the index on, read again as its source

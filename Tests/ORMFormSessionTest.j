@@ -22,8 +22,10 @@
     /* Instances by key, with their etags ("etag-" and the key). */
     CPDictionary _objects @accessors(readonly, getter=objects);
     CPDictionary _through @accessors(property=through);
-    /* What a save answers: keys, errors, error. */
-    CPArray      _saved   @accessors(property=saved);
+    /* What a save answers: keys, errors, error; and the last one's
+       anchors' prefixes. */
+    CPArray      _saved    @accessors(property=saved);
+    CPArray      _prefixes @accessors(readonly, getter=prefixes);
     CPArray      _pending;
 }
 
@@ -94,10 +96,12 @@
 }
 
 - (void)saveForms:(CPArray)forms instances:(CPArray)instances originals:(CPArray)originals etags:(CPArray)etags
-       completion:(Function)completion
+         prefixes:(CPArray)prefixes completion:(Function)completion
 {
     var answer = _saved,
         said = [];
+
+    _prefixes = prefixes;
 
     for (var i = 0; i < forms.length; i++)
         said.push([forms[i] entityName] + @":" + [instances[i] objectForKey:@"name"] + @":"
@@ -320,6 +324,58 @@
     [session saveWithCompletion:function(saved, error) { answers.push([saved, error]); }];
     [self assert:@"save Order:Mine, saved:read:etag-O9 Supplier:Acme, saved:read:etag-S9" equals:[source asked][5]];
     [self assert:@"" equals:[session savedKeyOfForm:@"NewSupplier"]];
+}
+
+/* Several sessions saved as one, through the source they share: their
+   anchors in one save, each's errors after its place ("1/"); refused, each
+   session told its own, as its own save says it; done, each read back. A
+   session of another source, or one that submits, is not saved with
+   them. */
+- (void)testSeveralSessionsAreSavedAsOne
+{
+    var answers = [],
+        other = [[ORMFormSession alloc] initWithForm:form given:@{ @"vehicle": @"V2" }];
+
+    [other useSource:source];
+    [session setValue:@"Mine" forElement:@"name" completion:function() {}];
+    [session setValue:@"Acme" forElement:@"name" ofForm:@"NewSupplier"];
+    [other setValue:@"Yours" forElement:@"name" completion:function() {}];
+    [other setValue:@"Bolt" forElement:@"name" ofForm:@"NewSupplier"];
+    [source setSaved:[nil, @{ @"1/name": @"Too short.", @"1/NewSupplier/name": @"Taken.", @"1/": @"Not today." }, nil]];
+    [ORMFormSession saveSessions:[session, other] completion:function(saved, error) { answers.push([saved, error]); }];
+    [self assert:[[NO, nil]] equals:answers];
+    [self assert:[@"save Order:Mine:new:- Supplier:Acme:new:- Order:Yours:new:- Supplier:Bolt:new:-"] equals:[source asked]];
+    [self assert:[@"0/", @"0/NewSupplier/", @"1/", @"1/NewSupplier/"] equals:[source prefixes]];
+    [self assert:@{} equals:[session errors]];
+    [self assert:@{ @"name": @"Too short.", @"NewSupplier/name": @"Taken.", @"": @"Not today." } equals:[other errors]];
+
+    [[source objects] setObject:@{ @"id": @"O1", @"name": @"Mine, saved" } forKey:@"O1"];
+    [[source objects] setObject:@{ @"id": @"O2", @"name": @"Yours, saved" } forKey:@"O2"];
+    [source setSaved:[[@"O1", @"S1", @"O2", @"S2"], nil, nil]];
+    [ORMFormSession saveSessions:[session, other] completion:function(saved, error) { answers.push([saved, error]); }];
+    [self assert:[YES, nil] equals:answers[1]];
+    [self assert:@"O1" equals:[session savedKey]];
+    [self assert:@"S1" equals:[session savedKeyOfForm:@"NewSupplier"]];
+    [self assert:@"O2" equals:[other savedKey]];
+    [self assert:@"S2" equals:[other savedKeyOfForm:@"NewSupplier"]];
+    [self assert:@"Yours, saved" equals:[other valueForElement:@"name"]];
+    [self assert:@{} equals:[other errors]];
+
+    /* One alone: its errors as they are, no place before them. */
+    [session saveWithCompletion:function(saved, error) { answers.push([saved, error]); }];
+    [self assert:[@"", @"NewSupplier/"] equals:[source prefixes]];
+
+    var elsewhere = [[ORMFormSession alloc] initWithForm:form given:@{}],
+        asked = [source asked].length;
+
+    [elsewhere useSource:[[ORMTestFormSource alloc] init]];
+    [ORMFormSession saveSessions:[session, elsewhere] completion:function(saved, error) { answers.push([saved, error]); }];
+    [self assert:NO equals:answers[3][0]];
+    [self assertNotNull:answers[3][1]];
+    [self assert:asked equals:[source asked].length message:@"nothing asked"];
+
+    [ORMFormSession saveSessions:[] completion:function(saved, error) { answers.push([saved, error]); }];
+    [self assert:[YES, nil] equals:answers[4]];
 }
 
 /* Submitted, not saved: refused by element, or done with what it made,

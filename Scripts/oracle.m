@@ -226,6 +226,7 @@ ORMIsPlanList(id list)
 - (NSString *)sourceGroup;
 - (ORMFormElement *)subtypeElement;
 - (BOOL)noneIdentifying:(NSString *)name in:(NSDictionary *)values;
++ (NSArray<NSString *> *)errorPrefixesOf:(NSArray<ORMForm *> *)forms after:(NSString *)prefix;
 @end
 
 /* What a form's contract answers, made of the form alone: the same values,
@@ -1338,6 +1339,49 @@ ORMListedJSON(id json)
 
 @end
 
+/* Every string a scenario gives, at any depth. */
+static void
+ORMStringsOf(id value, NSMutableSet *strings)
+{
+	if ([value isKindOfClass:[NSString class]]) {
+		[strings addObject:value];
+	} else if ([value isKindOfClass:[NSArray class]]) {
+		for (id each in value) {
+			ORMStringsOf(each, strings);
+		}
+	} else if ([value isKindOfClass:[NSDictionary class]]) {
+		for (id each in [value allValues]) {
+			ORMStringsOf(each, strings);
+		}
+	}
+}
+
+/* The requests, each key made for a new object (a UUID the scenario never
+ * gave) said "(made)": a new one each run. Tests/ORMFormServiceTest.j says
+ * them so too. */
+static id
+ORMMadeKeysSaid(id value, NSSet *given)
+{
+	if ([value isKindOfClass:[NSString class]]) {
+		return [value length] == 36 && [[NSUUID alloc] initWithUUIDString:value] != nil && ![given containsObject:value] ? @"(made)" : value;
+	}
+	if ([value isKindOfClass:[NSArray class]]) {
+		NSMutableArray *said = [NSMutableArray array];
+		for (id each in value) {
+			[said addObject:ORMMadeKeysSaid(each, given)];
+		}
+		return said;
+	}
+	if ([value isKindOfClass:[NSDictionary class]]) {
+		NSMutableDictionary *said = [NSMutableDictionary dictionary];
+		for (id key in value) {
+			[said setObject:ORMMadeKeysSaid([value objectForKey:key], given) forKey:key];
+		}
+		return said;
+	}
+	return value;
+}
+
 /* Asks ORMFormService what each scenario of FormService.scenarios asks,
  * over a scripted transport, and records the requests and the answer. */
 @interface ORMFormSourceOracle : NSObject
@@ -1398,7 +1442,10 @@ ORMListedJSON(id json)
 		for (id each in [scenario objectForKey:@"etags"]) {
 			[etags addObject:[self given:each]];
 		}
-		[service saveForms:forms instances:[scenario objectForKey:@"instances"] originals:originals etags:etags
+		/* Each anchor's errors after its prefix: a session's own, but where
+		 * the scenario gives several sessions' ("1/"). */
+		NSArray *prefixes = [scenario objectForKey:@"prefixes"] ?: [ORMForm errorPrefixesOf:forms after:@""];
+		[service saveForms:forms instances:[scenario objectForKey:@"instances"] originals:originals etags:etags prefixes:prefixes
 		        completion:^(NSArray *keys, NSDictionary *errors, NSError *error) {
 			answer = @{ @"keys": [self orNil:keys], @"errors": [self errorsSaid:errors], @"error": [self orNil:[error localizedDescription]] };
 			dispatch_semaphore_signal(done);
@@ -1423,7 +1470,9 @@ ORMListedJSON(id json)
 	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC))) != 0) {
 		answer = @{ @"error": @"no answer" };
 	}
-	return @{ @"name": [scenario objectForKey:@"name"], @"requests": transport.requests, @"answer": answer,
+	NSMutableSet *given = [NSMutableSet set];
+	ORMStringsOf(scenario, given);
+	return @{ @"name": [scenario objectForKey:@"name"], @"requests": ORMMadeKeysSaid(transport.requests, given), @"answer": answer,
 	          @"unanswered": @([transport.answers count]) };
 }
 

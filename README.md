@@ -59,6 +59,19 @@ var form = [ORMForm formNamed:@"RecordFillUp" error:nil],
         }];
     }];
 }];
+
+// Several objects edited at once (a catalog's rows, a session each),
+// saved as one change set: the sessions share one source.
+var service = [[ORMFormService alloc] initWithServiceRoot:[CPURL URLWithString:@"/odata/"] model:model transport:nil];
+
+[first useSource:service];
+[second useSource:service];
+...
+[ORMFormSession saveSessions:[first, second] completion:function(saved, error)
+{
+    if (!saved)
+        ... each session's [session errors], by element ...
+}];
 ```
 
 The tables are the app's resources, beside its `.momd`: `ormtool coredata
