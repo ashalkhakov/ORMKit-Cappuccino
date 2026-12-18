@@ -17,8 +17,9 @@ object is for, and what is not here yet.
   `Served.scenarios`, `FormService.scenarios`). Only those
   are committed; the rest is made from the ORMKit release `ORMKit.pin`
   names, in CI on Linux (ORMKit's GNUstep build), on the Mac from a build
-  of ORMKit. ORMKit answers the same on both, but for the cases marked
-  `unsettled` (below).
+  of ORMKit. ORMKit answers the same on both; a case where Apple and
+  GNUstep answer otherwise is marked `unsettled` and not compared until
+  the one in the wrong is fixed (none is now).
 - **A service by replay.** ODataKit for Cappuccino has no service, so a
   plan's reading over OData is tested on what ORMKit read: the oracle
   serves `Served.scenarios`' population with ODataKit's `ODataService`,
@@ -210,12 +211,6 @@ a double's sixteen digits, as `-[NSNumber decimalValue]` on Apple).
 
 ## Bugs matched or worked around
 
-- `unsettled` in `Computing.cases`: two cases GNUstep answers otherwise
-  than Apple. Its decimal quotient keeps 35 digits where Apple's and
-  Cappuccino's keep 38 (`divide(1, 3)`); and it makes a decimal a double
-  by multiplying the mantissa by a power of ten, so 123456.79 becomes
-  123456.79000000001, one ulp off (`round(123456.789, 2)`). Not compared
-  until GNUstep's are fixed.
 - `CAPPUCCINO:` the fork's `CPDecimalCompare` takes every zero for NaN, so
   NaN is tested with `CPDecimalIsNotANumber` (`ORMFormValues.j`,
   `ORMForm.j`).

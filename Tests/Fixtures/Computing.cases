@@ -353,8 +353,6 @@
 	<dict>
 		<key>function</key>
 		<string>divide</string>
-		<key>unsettled</key>
-		<string>GNUstep: a decimal quotient keeps 35 digits, Apple 38</string>
 		<key>values</key>
 		<array>
 			<dict>
@@ -573,8 +571,6 @@
 	<dict>
 		<key>function</key>
 		<string>round</string>
-		<key>unsettled</key>
-		<string>GNUstep: a decimal made a double by multiplying by a power of ten, one ulp off (123456.79000000001)</string>
 		<key>values</key>
 		<array>
 			<dict>
